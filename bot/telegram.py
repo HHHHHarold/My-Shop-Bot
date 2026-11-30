@@ -2,7 +2,14 @@
 import html
 import logging
 
-from curl_cffi import requests
+import requests
+import truststore
+
+# Utilise le magasin de certificats de Windows (ou macOS) plutôt qu'un fichier
+# de certificats embarqué : c'est ce qui permet de passer quand un antivirus ou
+# un réseau d'entreprise inspecte le HTTPS avec sa propre autorité reconnue par
+# le système. La vérification des certificats reste active.
+truststore.inject_into_ssl()
 
 from .scoring import Evaluation, message_negociation
 
