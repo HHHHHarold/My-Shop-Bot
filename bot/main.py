@@ -83,7 +83,7 @@ def main():
         ok = envoyer(c.telegram_token, c.telegram_chat_id,
                      "✅ Test du bot Vinted : la liaison Telegram fonctionne.")
         log.info("Message de test %s", "envoyé" if ok else "NON envoyé")
-        return
+        raise SystemExit(0 if ok else 1)
     lancer(args.limite, args.essai)
 
 

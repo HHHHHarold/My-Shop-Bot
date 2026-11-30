@@ -51,6 +51,14 @@ Lance toutes les recherches (une pause de quelques secondes entre chacune, compt
 
 Si rien ne s'affiche, c'est simplement qu'aucune annonce n'était assez intéressante : relance plus tard ou ajuste les seuils dans `config.yaml`.
 
+## En ligne avec GitHub Actions (sans ordinateur allumé)
+
+Le fichier `.github/workflows/bot.yml` lance le bot toutes les 30 minutes sur les machines de GitHub.
+
+1. Sur la page du dépôt : **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
+2. Crée `TELEGRAM_BOT_TOKEN` (ton jeton) puis `TELEGRAM_CHAT_ID` (ton identifiant de chat).
+3. Onglet **Actions** → **Bot Vinted** → **Run workflow**, choisis `test` pour recevoir un message de test, puis `normal` pour une vraie recherche.
+
 ## Réglages
 
 Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tailles ou les seuils. Une annonce est signalée si elle est au moins 30 % sous le prix du marché estimé, ou si la marge de revente estimée atteint 30 €.
