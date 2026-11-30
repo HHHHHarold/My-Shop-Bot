@@ -1,0 +1,148 @@
+"""Collecte en lecture seule des annonces Vinted, sans connexion à un compte.
+
+Le bot ne fait que lire le catalogue public : aucun achat, aucune offre, aucun message.
+"""
+import logging
+import re
+import time
+from dataclasses import dataclass
+
+from curl_cffi import requests
+
+log = logging.getLogger(__name__)
+
+
+class ErreurCollecte(Exception):
+    pass
+
+
+@dataclass
+class Annonce:
+    id: int
+    titre: str
+    marque: str
+    taille: str
+    etat: str
+    prix: float
+    prix_total: float  # prix + protection acheteur, hors port
+    devise: str
+    url: str
+    photo: str
+    vendeur: str
+
+
+def _montant(valeur) -> float:
+    """Vinted renvoie les prix soit en texte, soit en {amount, currency_code}."""
+    if isinstance(valeur, dict):
+        valeur = valeur.get("amount")
+    try:
+        return float(str(valeur).replace(",", "."))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _devise(item: dict) -> str:
+    prix = item.get("price")
+    if isinstance(prix, dict):
+        return prix.get("currency_code", "EUR")
+    return item.get("currency", "EUR")
+
+
+def convertir(item: dict, domaine: str) -> Annonce:
+    prix = _montant(item.get("price"))
+    total = _montant(item.get("total_item_price")) or prix + _montant(item.get("service_fee"))
+    photo = (item.get("photo") or {}).get("url", "")
+    url = item.get("url") or f"https://{domaine}/items/{item['id']}"
+    return Annonce(
+        id=int(item["id"]),
+        titre=item.get("title", ""),
+        marque=item.get("brand_title", ""),
+        taille=item.get("size_title", ""),
+        etat=item.get("status", ""),
+        prix=prix,
+        prix_total=total,
+        devise=_devise(item),
+        url=url,
+        photo=photo,
+        vendeur=(item.get("user") or {}).get("login", ""),
+    )
+
+
+class ClientVinted:
+    """Client poli : une session, des pauses entre requêtes, des erreurs claires."""
+
+    def __init__(self, domaine: str = "www.vinted.fr", pause_s: float = 6.0):
+        self.domaine = domaine
+        self.pause_s = pause_s
+        self.session = requests.Session(impersonate="chrome")
+        self._derniere = 0.0
+        self._initialisee = False
+
+    def _attendre(self):
+        reste = self.pause_s - (time.monotonic() - self._derniere)
+        if reste > 0:
+            time.sleep(reste)
+        self._derniere = time.monotonic()
+
+    def _get(self, url: str, **kwargs):
+        for essai in range(3):
+            self._attendre()
+            try:
+                r = self.session.get(url, timeout=20, **kwargs)
+            except Exception as e:  # réseau, délai dépassé
+                log.warning("Requête échouée (%s), essai %d/3", e, essai + 1)
+                continue
+            if r.status_code == 200:
+                return r
+            if r.status_code in (401, 403):
+                # cookie expiré ou blocage : on recrée la session une fois
+                log.warning("Vinted répond %s, nouvelle session", r.status_code)
+                self._initialisee = False
+                self._initialiser()
+                continue
+            if r.status_code == 429:
+                log.warning("Trop de requêtes, pause longue")
+                time.sleep(60 * (essai + 1))
+                continue
+            log.warning("Réponse inattendue %s", r.status_code)
+        raise ErreurCollecte(f"Échec après 3 essais : {url}")
+
+    def _initialiser(self):
+        """La page d'accueil fournit le cookie de session anonyme exigé par l'API."""
+        if self._initialisee:
+            return
+        self._attendre()
+        try:
+            self.session.get(f"https://{self.domaine}/", timeout=20)
+        except Exception as e:
+            raise ErreurCollecte(f"Vinted injoignable : {e}") from e
+        self._initialisee = True
+
+    def rechercher(self, texte: str, nombre: int = 48) -> list[Annonce]:
+        self._initialiser()
+        r = self._get(
+            f"https://{self.domaine}/api/v2/catalog/items",
+            params={"search_text": texte, "order": "newest_first", "per_page": nombre, "page": 1},
+        )
+        try:
+            items = r.json().get("items", [])
+        except ValueError as e:
+            raise ErreurCollecte("Réponse Vinted illisible") from e
+        return [convertir(i, self.domaine) for i in items if i.get("id")]
+
+
+def _jetons(taille: str) -> set[str]:
+    return {j for j in re.split(r"[\s/|,()]+", taille.lower().replace("w ", "w")) if j}
+
+
+def filtrer_tailles(annonces: list[Annonce], tailles: list[str]) -> list[Annonce]:
+    """Garde les annonces dont la taille correspond exactement à une taille voulue.
+
+    « L » garde « L / 40 / 12 » mais pas « XL ». « W32/L34 » exige W32 et L34.
+    Liste vide = toutes les tailles.
+    """
+    if not tailles:
+        return annonces
+    voulues = [_jetons(t.replace(",", ".")) for t in tailles]
+    return [a for a in annonces
+            if any(v <= _jetons(a.taille.replace(",", ".")) for v in voulues)]

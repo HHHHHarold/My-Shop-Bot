@@ -1,0 +1,53 @@
+"""Envoi des alertes sur Telegram via l'API Bot (sendPhoto / sendMessage)."""
+import html
+import logging
+
+from curl_cffi import requests
+
+from .scoring import Evaluation, message_negociation
+
+log = logging.getLogger(__name__)
+
+
+def formater(ev: Evaluation, profil: str) -> str:
+    a = ev.annonce
+    e = html.escape
+    lignes = [
+        f"<b>{e(a.titre)}</b>",
+        f"{e(a.marque)} · taille {e(a.taille)} · {e(a.etat)} · pour {e(profil)}",
+        "",
+        f"Prix : <b>{a.prix:.0f} €</b> (≈ {ev.cout_total:.0f} € avec protection et port)",
+        f"Prix du marché estimé : {ev.prix_marche:.0f} €",
+        f"Marge de revente estimée : {ev.marge_revente:.0f} €",
+        f"Offre conseillée : <b>{ev.offre_conseillee:.0f} €</b>",
+        f"Pourquoi : {e(', '.join(ev.raisons))} (score {ev.score})",
+        "",
+        "Message à copier :",
+        f"<code>{e(message_negociation(ev))}</code>",
+        "",
+        f'<a href="{e(a.url)}">Voir l\'annonce</a>',
+    ]
+    return "\n".join(lignes)
+
+
+def envoyer(token: str, chat_id: str, texte: str, photo: str = "") -> bool:
+    if not token or not chat_id:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID manquant dans .env")
+    base = f"https://api.telegram.org/bot{token}"
+    # La légende d'une photo est limitée à 1024 caractères.
+    if photo and len(texte) <= 1024:
+        methode, donnees = "sendPhoto", {"chat_id": chat_id, "photo": photo,
+                                         "caption": texte, "parse_mode": "HTML"}
+    else:
+        methode, donnees = "sendMessage", {"chat_id": chat_id, "text": texte,
+                                           "parse_mode": "HTML"}
+    try:
+        r = requests.post(f"{base}/{methode}", data=donnees, timeout=20)
+    except Exception as e:
+        log.error("Telegram injoignable : %s", e)
+        return False
+    if r.status_code != 200:
+        # On n'affiche pas l'URL, elle contient le jeton.
+        log.error("Telegram a refusé le message (%s) : %s", r.status_code, r.text[:200])
+        return False
+    return True
