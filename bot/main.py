@@ -51,8 +51,9 @@ def lancer(limite: int | None = None, essai: bool = False) -> int:
                 print(texte, "\n" + "-" * 40)
                 continue
             ok = envoyer(c.telegram_token, c.telegram_chat_id, texte, a.photo)
-            base.enregistrer(a, recherche.profil, ev, envoyee=ok)
-            envoyees += ok
+            if ok:  # en cas d'échec, l'annonce sera retentée au prochain passage
+                base.enregistrer(a, recherche.profil, ev, envoyee=True)
+                envoyees += 1
 
     log.info("Terminé : %d alerte(s) envoyée(s)", envoyees)
     return envoyees
