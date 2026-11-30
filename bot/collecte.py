@@ -48,17 +48,36 @@ def _devise(item: dict) -> str:
     return item.get("currency", "EUR")
 
 
+def _marque_taille_etat(item: dict) -> tuple[str, str, str]:
+    """Depuis fin 2026, marque, taille et état sont dans item_box :
+    first_line = « Barbour », second_line = « XL · Très bon état »."""
+    marque = item.get("brand_title", "")
+    taille = item.get("size_title", "")
+    etat = item.get("status", "")
+    box = item.get("item_box") or {}
+    marque = marque or box.get("first_line", "")
+    parties = [x.strip() for x in box.get("second_line", "").split("·") if x.strip()]
+    if len(parties) >= 2:
+        taille, etat = taille or parties[0], etat or parties[-1]
+    elif len(parties) == 1 and not (taille or etat):
+        etat = parties[0]
+    return marque, taille, etat
+
+
 def convertir(item: dict, domaine: str) -> Annonce:
     prix = _montant(item.get("price"))
     total = _montant(item.get("total_item_price")) or prix + _montant(item.get("service_fee"))
     photo = (item.get("photo") or {}).get("url", "")
-    url = item.get("url") or f"https://{domaine}/items/{item['id']}"
+    url = item.get("url") or f"/items/{item['id']}"
+    if url.startswith("/"):
+        url = f"https://{domaine}{url}"
+    marque, taille, etat = _marque_taille_etat(item)
     return Annonce(
         id=int(item["id"]),
         titre=item.get("title", ""),
-        marque=item.get("brand_title", ""),
-        taille=item.get("size_title", ""),
-        etat=item.get("status", ""),
+        marque=marque,
+        taille=taille,
+        etat=etat,
         prix=prix,
         prix_total=total,
         devise=_devise(item),
@@ -104,7 +123,8 @@ class ClientVinted:
                 log.warning("Trop de requêtes, pause longue")
                 time.sleep(60 * (essai + 1))
                 continue
-            log.warning("Réponse inattendue %s", r.status_code)
+            log.warning("Réponse inattendue %s sur %s : %s", r.status_code, r.url,
+                        r.text[:200].replace("\n", " "))
         raise ErreurCollecte(f"Échec après 3 essais : {url}")
 
     def _initialiser(self):
@@ -120,15 +140,24 @@ class ClientVinted:
 
     def rechercher(self, texte: str, nombre: int = 48) -> list[Annonce]:
         self._initialiser()
+        # Depuis fin 2026 le catalogue est servi par api.vinted.fr/svc-catalogue
+        # (l'ancienne adresse /api/v2/catalog/items renvoie 404).
+        api = self.domaine.replace("www.", "api.", 1)
         r = self._get(
-            f"https://{self.domaine}/api/v2/catalog/items",
+            f"https://{api}/svc-catalogue/items",
             params={"search_text": texte, "order": "newest_first", "per_page": nombre, "page": 1},
+            headers={"Accept": "application/json",
+                     "Origin": f"https://{self.domaine}",
+                     "Referer": f"https://{self.domaine}/catalog"},
         )
         try:
             items = r.json().get("items", [])
         except ValueError as e:
             raise ErreurCollecte("Réponse Vinted illisible") from e
-        return [convertir(i, self.domaine) for i in items if i.get("id")]
+        # On écarte les annonces sponsorisées, qui ne sont pas des nouveautés.
+        items = [i for i in items if i.get("id") and not i.get("promoted")
+                 and i.get("content_source") != "search_promoted_items"]
+        return [convertir(i, self.domaine) for i in items]
 
 
 def _jetons(taille: str) -> set[str]:

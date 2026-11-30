@@ -46,3 +46,14 @@ def test_convertir_formats_de_prix():
     assert (a.prix, a.prix_total, a.url) == (12.5, 13.9, "https://www.vinted.fr/items/1")
     b = convertir({"id": 2, "price": "8,00", "service_fee": "1.10"}, "www.vinted.fr")
     assert (b.prix, round(b.prix_total, 2)) == (8.0, 9.1)
+
+
+def test_convertir_format_svc_catalogue():
+    item = {"id": 7, "title": "Veste", "price": {"amount": "89.00", "currency_code": "EUR"},
+            "total_item_price": {"amount": "94.15"}, "url": "/items/7-veste",
+            "item_box": {"first_line": "Barbour", "second_line": "XL · Très bon état"},
+            "user": {"login": "x"}}
+    a = convertir(item, "www.vinted.fr")
+    assert (a.marque, a.taille, a.etat) == ("Barbour", "XL", "Très bon état")
+    assert a.url == "https://www.vinted.fr/items/7-veste"
+    assert a.prix_total == 94.15
