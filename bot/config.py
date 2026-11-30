@@ -11,15 +11,13 @@ RACINE = Path(__file__).resolve().parent.parent
 
 @dataclass
 class Recherche:
-    profil: str
-    marque: str
+    """Une recherche précise : « Barbour Beaufort », taille 50, 80 € max."""
+    texte: str
+    profil: str = "Harold"
     tailles: list[str] = field(default_factory=list)
-    categorie: str = ""
-    mots: str = ""
-
-    @property
-    def texte(self) -> str:
-        return " ".join(x for x in (self.marque, self.mots, self.categorie) if x)
+    prix_max: float | None = None
+    etat_min: str = ""
+    id: int | None = None
 
 
 @dataclass
@@ -42,11 +40,11 @@ def charger(chemin: str | Path = RACINE / "config.yaml") -> Config:
     for profil, contenu in (brut.get("profils") or {}).items():
         for r in contenu.get("recherches") or []:
             recherches.append(Recherche(
+                texte=r["texte"],
                 profil=profil,
-                marque=r["marque"],
                 tailles=[str(t) for t in r.get("tailles") or []],
-                categorie=r.get("categorie", ""),
-                mots=r.get("mots", ""),
+                prix_max=r.get("prix_max"),
+                etat_min=r.get("etat_min", ""),
             ))
 
     return Config(

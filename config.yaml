@@ -8,6 +8,7 @@ reglages:
   seuil_remise: 0.30             # alerte « bonne affaire » si 30 % sous le prix du marché
   seuil_marge_revente: 30.0      # alerte « revente » si marge estimée >= 30 €
   min_comparables: 5             # en dessous, pas assez de données pour juger
+  intervalle_minutes: 5          # sur le serveur : une vérification Vinted toutes les 5 minutes
 
 etats_bonus:                     # bonus de score selon l'état indiqué par le vendeur
   "Neuf avec étiquette": 10
@@ -16,24 +17,10 @@ etats_bonus:                     # bonus de score selon l'état indiqué par le 
   "Bon état": 0
   "Satisfaisant": -10
 
-profils:
-  Harold:
-    recherches:
-      - { marque: Barbour, categorie: veste, tailles: ["50", "52", "L"] }
-      - { marque: Taion, categorie: veste, tailles: ["50", "52", "L"] }
-      - { marque: Universal Works, categorie: pull, tailles: ["L"] }
-      - { marque: Sunspel, categorie: t-shirt, tailles: ["M", "L"] }
-      - { marque: Paul & Shark, categorie: pull, tailles: ["L"] }
-      - { marque: Massimo Dutti, categorie: pull, tailles: ["L"] }
-      - { marque: Agnès b., categorie: t-shirt, tailles: ["M", "L"] }
-      - { marque: Levi's, mots: "503", categorie: jean, tailles: ["W32/L34", "46"] }
-      - { marque: Arte, categorie: t-shirt, tailles: ["M", "L"] }
-      - { marque: Gramicci, categorie: t-shirt, tailles: ["M", "L"] }
-      - { marque: Veja, categorie: chaussures, tailles: [] }
-  Louise:
-    recherches:
-      - { marque: Sézane, tailles: ["XS", "S", "34", "36"] }
-      - { marque: Sessun, tailles: ["XS", "S", "34", "36"] }
-      - { marque: Ganni, tailles: ["XS", "S", "34", "36"] }
-      - { marque: Alohas, categorie: chaussures, tailles: ["37,5"] }
-      - { marque: Repetto, categorie: chaussures, tailles: ["37,5"] }
+# Les recherches se créent maintenant sur Telegram avec /cherche.
+# On peut aussi en écrire ici, par exemple :
+# profils:
+#   Harold:
+#     recherches:
+#       - { texte: "Barbour Beaufort", tailles: ["50"], prix_max: 80, etat_min: "Très bon état" }
+profils: {}

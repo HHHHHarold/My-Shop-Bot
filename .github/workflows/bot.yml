@@ -1,8 +1,8 @@
 name: Bot Vinted
 
+# Le bot tourne désormais sur un serveur toujours allumé (bot/serveur.py).
+# Ce lancement manuel reste disponible pour un test ponctuel.
 on:
-  schedule:
-    - cron: "*/30 * * * *"   # toutes les 30 minutes (heure UTC)
   workflow_dispatch:
     inputs:
       mode:
@@ -49,7 +49,7 @@ jobs:
         run: python -m bot.main --test
 
       - name: Recherche et alertes
-        if: github.event_name == 'schedule' || inputs.mode == 'normal'
+        if: inputs.mode == 'normal'
         run: python -m bot.main
 
       - name: Sauvegarder l'historique
