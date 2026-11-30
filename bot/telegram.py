@@ -24,10 +24,11 @@ def formater(ev: Evaluation, profil: str) -> str:
         f"{e(a.marque)} · taille {e(a.taille)} · {e(a.etat)} · pour {e(profil)}",
         "",
         f"Prix : <b>{a.prix:.0f} €</b> (≈ {ev.cout_total:.0f} € avec protection et port)",
-        f"Prix du marché estimé : {ev.prix_marche:.0f} €",
-        f"Marge de revente estimée : {ev.marge_revente:.0f} €",
+        (f"Prix du marché estimé : {ev.prix_marche:.0f} € · marge de revente ≈ "
+         f"{ev.marge_revente:.0f} €" if ev.prix_marche else
+         "Prix du marché : pas encore assez d'annonces comparables"),
         f"Offre conseillée : <b>{ev.offre_conseillee:.0f} €</b>",
-        f"Pourquoi : {e(', '.join(ev.raisons))} (score {ev.score})",
+        f"Pourquoi : {e(', '.join(ev.raisons))}",
         "",
         "Message à copier :",
         f"<code>{e(message_negociation(ev))}</code>",
@@ -60,3 +61,20 @@ def envoyer(token: str, chat_id: str, texte: str, photo: str = "") -> bool:
         log.error("Telegram a refusé le message (%s) : %s", r.status_code, r.text[:200].replace(token, "***"))
         return False
     return True
+
+
+def appeler(token: str, methode: str, delai: int = 20, **donnees) -> dict | None:
+    """Appel générique à l'API Bot. Renvoie le champ « result » ou None."""
+    donnees = {k: v for k, v in donnees.items() if v is not None}
+    try:
+        r = requests.post(f"https://api.telegram.org/bot{token}/{methode}",
+                          json=donnees, timeout=delai + 10)
+        rep = r.json()
+    except Exception as e:
+        log.error("Telegram injoignable (%s) : %s", type(e).__name__,
+                  str(e).replace(token, "***")[-200:])
+        return None
+    if not rep.get("ok"):
+        log.error("Telegram %s refusé : %s", methode, str(rep)[:200].replace(token, "***"))
+        return None
+    return rep.get("result")

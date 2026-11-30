@@ -51,13 +51,29 @@ Lance toutes les recherches (une pause de quelques secondes entre chacune, compt
 
 Si rien ne s'affiche, c'est simplement qu'aucune annonce n'était assez intéressante : relance plus tard ou ajuste les seuils dans `config.yaml`.
 
-## En ligne avec GitHub Actions (sans ordinateur allumé)
+## Sur un serveur en ligne (toujours allumé)
 
-Le fichier `.github/workflows/bot.yml` lance le bot toutes les 30 minutes sur les machines de GitHub.
+C'est la version normale : le bot répond tout de suite sur Telegram et vérifie Vinted toutes les 5 minutes.
 
-1. Sur la page du dépôt : **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
-2. Crée `TELEGRAM_BOT_TOKEN` (ton jeton) puis `TELEGRAM_CHAT_ID` (ton identifiant de chat).
-3. Onglet **Actions** → **Bot Vinted** → **Run workflow**, choisis `test` pour recevoir un message de test, puis `normal` pour une vraie recherche.
+1. Loue un petit serveur Ubuntu (environ 4 € par mois) et connecte-toi dessus.
+2. Colle cette ligne puis réponds aux deux questions (jeton et identifiant de chat) :
+   ```
+   curl -fsSL https://raw.githubusercontent.com/HHHHHarold/My-Shop-Bot/main/deploy/installer.sh | bash
+   ```
+3. Tu reçois « Bot Vinted démarré » sur Telegram. Pour mettre le bot à jour plus tard, relance la même ligne.
+
+### Parler au bot sur Telegram
+
+| Message | Effet |
+|---|---|
+| `/cherche` | nouvelle recherche, le bot pose les questions (marque et modèle, taille, prix max, état, pour qui) |
+| `/cherche Barbour Beaufort 50 max 80` | tout d'un coup ; ajoute `pour Louise` si besoin |
+| `/liste` | tes recherches |
+| `/stop 3` | supprime la recherche n° 3 |
+| `/pause`, `/reprise` | coupe ou relance les alertes |
+| `/maintenant` | vérifie Vinted tout de suite |
+
+Une annonce n'est signalée que si tous les mots cherchés sont dans sa marque ou son titre, à la bonne taille, au bon état et sous ton prix maximum. Sans prix maximum, seules les vraies bonnes affaires passent.
 
 ## Réglages
 
@@ -70,4 +86,7 @@ Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tai
 | `bot/collecte.py` | lecture du catalogue public Vinted, pauses entre requêtes |
 | `bot/scoring.py` | prix comparé à la médiane des annonces de la même marque, marge, offre conseillée |
 | `bot/telegram.py` | message avec photo, prix, marge, offre et texte de négociation |
-| `bot/db.py` | historique `vinted.db`, aucune annonce envoyée deux fois |
+| `bot/db.py` | historique `vinted.db` (pas de doublons), recherches, pause |
+| `bot/conversation.py` | dialogue Telegram (/cherche, /liste, /stop…) |
+| `bot/serveur.py` | version toujours allumée pour le serveur |
+| `deploy/installer.sh` | installation et mise à jour du serveur en une ligne |
