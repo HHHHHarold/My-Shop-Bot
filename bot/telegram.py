@@ -51,10 +51,12 @@ def envoyer(token: str, chat_id: str, texte: str, photo: str = "") -> bool:
     try:
         r = requests.post(f"{base}/{methode}", data=donnees, timeout=20)
     except Exception as e:
-        log.error("Telegram injoignable : %s", e)
+        # Le message d'erreur peut contenir l'URL, donc le jeton : on le masque.
+        log.error("Telegram injoignable (%s) : %s", type(e).__name__,
+                  str(e).replace(token, "***")[-200:])
         return False
     if r.status_code != 200:
         # On n'affiche pas l'URL, elle contient le jeton.
-        log.error("Telegram a refusé le message (%s) : %s", r.status_code, r.text[:200])
+        log.error("Telegram a refusé le message (%s) : %s", r.status_code, r.text[:200].replace(token, "***"))
         return False
     return True
