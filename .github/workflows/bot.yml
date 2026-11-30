@@ -1,0 +1,60 @@
+name: Bot Vinted
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # toutes les 30 minutes (heure UTC)
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = message de test Telegram, normal = recherche complète"
+        type: choice
+        options: [normal, test]
+        default: normal
+
+concurrency:
+  group: bot-vinted
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  passe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      DB_PATH: vinted.db
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # Historique des annonces vues, conservé d'un passage à l'autre (pas de doublons).
+      - name: Récupérer l'historique
+        uses: actions/cache/restore@v4
+        with:
+          path: vinted.db
+          key: vinted-db-${{ github.run_id }}
+          restore-keys: vinted-db-
+
+      - name: Message de test
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'test'
+        run: python -m bot.main --test
+
+      - name: Recherche et alertes
+        if: github.event_name == 'schedule' || inputs.mode == 'normal'
+        run: python -m bot.main
+
+      - name: Sauvegarder l'historique
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: vinted.db
+          key: vinted-db-${{ github.run_id }}

@@ -1,0 +1,39 @@
+# Configuration des recherches. Ajoute des marques ou des recherches ici, sans toucher au code.
+
+reglages:
+  pause_entre_requetes_s: 6      # pause minimale entre deux requêtes Vinted
+  annonces_par_recherche: 48     # nombre d'annonces lues par recherche
+  frais_port_estimes: 5.0        # € ajoutés au prix si le port n'est pas connu
+  remise_offre: 0.15             # offre conseillée = prix - 15 %
+  seuil_remise: 0.30             # alerte « bonne affaire » si 30 % sous le prix du marché
+  seuil_marge_revente: 30.0      # alerte « revente » si marge estimée >= 30 €
+  min_comparables: 5             # en dessous, pas assez de données pour juger
+
+etats_bonus:                     # bonus de score selon l'état indiqué par le vendeur
+  "Neuf avec étiquette": 10
+  "Neuf sans étiquette": 7
+  "Très bon état": 4
+  "Bon état": 0
+  "Satisfaisant": -10
+
+profils:
+  Harold:
+    recherches:
+      - { marque: Barbour, categorie: veste, tailles: ["50", "52", "L"] }
+      - { marque: Taion, categorie: veste, tailles: ["50", "52", "L"] }
+      - { marque: Universal Works, categorie: pull, tailles: ["L"] }
+      - { marque: Sunspel, categorie: t-shirt, tailles: ["M", "L"] }
+      - { marque: Paul & Shark, categorie: pull, tailles: ["L"] }
+      - { marque: Massimo Dutti, categorie: pull, tailles: ["L"] }
+      - { marque: Agnès b., categorie: t-shirt, tailles: ["M", "L"] }
+      - { marque: Levi's, mots: "503", categorie: jean, tailles: ["W32/L34", "46"] }
+      - { marque: Arte, categorie: t-shirt, tailles: ["M", "L"] }
+      - { marque: Gramicci, categorie: t-shirt, tailles: ["M", "L"] }
+      - { marque: Veja, categorie: chaussures, tailles: [] }
+  Louise:
+    recherches:
+      - { marque: Sézane, tailles: ["XS", "S", "34", "36"] }
+      - { marque: Sessun, tailles: ["XS", "S", "34", "36"] }
+      - { marque: Ganni, tailles: ["XS", "S", "34", "36"] }
+      - { marque: Alohas, categorie: chaussures, tailles: ["37,5"] }
+      - { marque: Repetto, categorie: chaussures, tailles: ["37,5"] }
