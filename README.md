@@ -100,7 +100,22 @@ Le type de vêtement est reconnu même avec une faute ou au pluriel. Si tu en do
 
 ### Anti-arnaques
 
-Activé par défaut, réglable avec « 🛡 Anti-arnaques ». Le bot écarte les vendeurs sans avis, ceux à moins de 4 étoiles, et les prix sous le quart du prix habituel chez un vendeur de moins de 10 avis. Il affiche les étoiles sous chaque annonce et signale les vendeurs peu connus. Ce sont des règles simples, sans IA : elles ne reconnaissent pas une photo générée.
+Activé par défaut, réglable avec « 🛡 Anti-arnaques ». Chaque indice vaut des points ; à partir de 3, l'annonce est écartée, en dessous elle est montrée avec un avertissement.
+
+| Points | Indice |
+|---|---|
+| 3 | contact ou paiement hors de Vinted (téléphone, e-mail, WhatsApp, PayPal, virement…) |
+| 3 | contrefaçon annoncée |
+| 3 | moins de 3 étoiles, avec au moins 3 avis |
+| 2 | de 3 à 4 étoiles, avec au moins 3 avis |
+| 2 | aucun avis |
+| 2 | photos d'illustration, du site ou générées, quand l'annonce le dit |
+| 2 | même article en ligne au moins 3 fois, chez un vendeur de moins de 5 avis |
+| 1 | une seule photo |
+| 1 | description de moins de 15 lettres |
+| 1 | remise en main propre uniquement |
+
+Un prix bas n'est jamais un indice. La description et le nombre de photos ne sont lus que s'il y a un doute (moins de 5 avis, ou déjà un indice), pour limiter les demandes à Vinted. « Pas de paiement hors Vinted » ne compte évidemment pas. Le bot n'utilise pas d'IA et ne reconnaît pas une photo générée que l'annonce ne signale pas.
 
 ## Réglages
 
@@ -112,7 +127,7 @@ Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tai
 |---|---|
 | `bot/collecte.py` | lecture du catalogue public Vinted, pauses entre requêtes |
 | `bot/marche.py` | choisit les annonces comparables : même marque, même type d'article, même modèle si possible |
-| `bot/confiance.py` | anti-arnaques : étoiles du vendeur, prix trop bas |
+| `bot/confiance.py` | anti-arnaques : indices et points |
 | `bot/scoring.py` | prix comparé à la médiane des annonces comparables, marge, offre conseillée |
 | `bot/telegram.py` | envoi des messages, texte d'une alerte |
 | `bot/db.py` | base `vinted.db` : annonces vues, favoris, recherches, pause |

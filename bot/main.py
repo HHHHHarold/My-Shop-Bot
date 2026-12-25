@@ -99,6 +99,7 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
                                        r.get("annonces_par_recherche", 48), pages)
         bilan.erreur = erreur or bilan.erreur
         bilan.lues += len(annonces)
+        confiance.observer(annonces)
 
         comparables = [a for a in annonces if variante.correspond(a)]
         nouvelles = [a for a in comparables if a.id not in traitees]
@@ -117,7 +118,7 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
             semblables, reference = marche.comparables(a, variante, comparables)
             ev = evaluer(a, semblables, r, c.etats_bonus, reference)
             bilan.candidates.append((a, ev))
-            if confiance.deja_suspecte(a, ev):
+            if confiance.deja_suspecte(a):
                 suspectes.add(a.id)
                 continue
             if not alerter:

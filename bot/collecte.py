@@ -106,7 +106,7 @@ class ClientVinted:
         self.session = requests.Session(impersonate="chrome")
         self._derniere = 0.0
         self._initialisee = False
-        self._vendeurs_apres = 0.0  # profils refusés : ne pas redemander avant cette heure
+        self._annexes_apres: dict[str, float] = {}  # après un refus, heure du prochain essai
 
     def _attendre(self):
         reste = self.pause_s - (time.monotonic() - self._derniere)
@@ -174,25 +174,34 @@ class ClientVinted:
                  and i.get("content_source") != "search_promoted_items"]
         return [convertir(i, self.domaine) for i in items]
 
-    def vendeur(self, vendeur_id: int) -> dict:
-        """Profil public d'un vendeur. Un refus ici ne dit rien du catalogue : il est signalé
-        comme une simple erreur, et on laisse les profils tranquilles pendant une heure."""
-        if time.monotonic() < self._vendeurs_apres:
-            raise ErreurCollecte("profils refusés récemment")
+    def _annexe(self, nom: str, url: str, accepte: str):
+        """Lecture secondaire (profil, page d'annonce). Un refus ici ne dit rien du catalogue :
+        il est signalé comme une simple erreur, et on n'y revient pas avant une heure."""
+        if time.monotonic() < self._annexes_apres.get(nom, 0.0):
+            raise ErreurCollecte(f"{nom} : refus récent")
         try:
-            r = self._get(f"https://{self.domaine}/api/v2/users/{vendeur_id}",
-                          headers={"Accept": "application/json",
-                                   "Referer": f"https://{self.domaine}/"})
-            donnees = r.json()
+            return self._get(url, headers={"Accept": accepte,
+                                           "Referer": f"https://{self.domaine}/"})
         except VintedInjoignable as e:
-            self._vendeurs_apres = time.monotonic() + 3600
+            self._annexes_apres[nom] = time.monotonic() + 3600
             raise ErreurCollecte(str(e)) from e
+
+    def vendeur(self, vendeur_id: int) -> dict:
+        """Profil public d'un vendeur."""
+        r = self._annexe("profils", f"https://{self.domaine}/api/v2/users/{vendeur_id}",
+                         "application/json")
+        try:
+            donnees = r.json()
         except ValueError as e:
             raise ErreurCollecte("Profil Vinted illisible") from e
         profil = donnees.get("user", donnees) if isinstance(donnees, dict) else None
         if not isinstance(profil, dict):
             raise ErreurCollecte("Profil Vinted illisible")
         return profil
+
+    def page(self, url: str) -> str:
+        """Page publique d'une annonce."""
+        return self._annexe("pages", url, "text/html").text
 
 
 def _jetons(taille: str) -> set[str]:
