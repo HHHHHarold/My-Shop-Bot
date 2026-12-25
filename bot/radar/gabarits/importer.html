@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block titre %}Importer{% endblock %}
+{% block contenu %}
+<h1>Importer un fichier</h1>
+<p>CSV ou JSONL, en UTF-8, 10 Mo au plus. Importe seulement des données que tu as le droit d'utiliser. Les colonnes de chaque genre sont décrites dans le README, avec des fichiers d'exemple dans le dossier <code>exemples</code>.</p>
+{% if probleme %}<div class="erreur" role="alert">{{ probleme }}</div>{% endif %}
+<form method="post" action="/importer" enctype="multipart/form-data" class="formulaire">
+<fieldset class="large"><legend>Fichier</legend>
+<label class="champ"><span>Contenu</span><select name="genre"><option value="annonces">Des annonces</option><option value="comparables">Des ventes comparables</option><option value="taux">Des taux de change</option></select></label>
+<label class="champ"><span>Fichier</span><input type="file" name="fichier" accept=".csv,.jsonl,.ndjson" required></label>
+<label class="case"><input type="checkbox" name="historique" value="oui"> Anciennes annonces : n'envoyer aucune alerte</label>
+</fieldset><button class="principal">Importer</button></form>
+{% if rapport %}
+<section class="decision"><h2>{{ rapport.fichier }}</h2>
+<p>{{ rapport.total }} lignes : {{ rapport.acceptees }} acceptées, {{ rapport.doublons }} déjà connues, {{ rapport.invalides }} invalides.{% if rapport.historique %} Import historique, aucune alerte envoyée.{% endif %}</p>
+{% if rapport.avertissement %}<p class="note">{{ rapport.avertissement }}</p>{% endif %}
+{% if erreurs %}<table><caption>Lignes invalides, non importées</caption>{% for e in erreurs %}<tr><td>Ligne {{ e.ligne }}</td><td>{{ e.motif }}</td></tr>{% endfor %}</table>{% endif %}
+<p><a href="/radar/alertes">Voir les annonces</a></p></section>{% endif %}
+{% if anciens %}<h2>Derniers imports</h2><table>{% for x in anciens %}<tr><td>{{ x.cree_utc | quand }}</td><td><a href="/importer/{{ x.id }}">{{ x.fichier }}</a></td><td>{{ x.genre }}</td><td>{{ x.acceptees }} acceptées, {{ x.invalides }} invalides</td></tr>{% endfor %}</table>{% endif %}
+{% endblock %}

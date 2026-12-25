@@ -69,8 +69,11 @@ ORDRE_ETATS = ["Neuf avec étiquette", "Neuf sans étiquette", "Très bon état"
                "Satisfaisant"]
 
 
+LIGATURES = str.maketrans({"œ": "oe", "æ": "ae", "ø": "o", "ß": "ss", "ł": "l"})
+
+
 def normaliser(texte: str) -> str:
-    texte = unicodedata.normalize("NFKD", texte.lower())
+    texte = unicodedata.normalize("NFKD", texte.lower().translate(LIGATURES))
     texte = "".join(c for c in texte if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", " ", texte.replace("'", "")).strip()
 

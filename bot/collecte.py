@@ -25,6 +25,10 @@ class VintedBloque(VintedInjoignable):
     """Vinted refuse ce serveur (protection anti-robots ou trop de requêtes)."""
 
 
+class CollecteCoupee(VintedInjoignable):
+    """Tu as coupé la lecture de Vinted : aucune requête ne part."""
+
+
 @dataclass
 class Annonce:
     id: int
@@ -101,13 +105,19 @@ def convertir(item: dict, domaine: str) -> Annonce:
 class ClientVinted:
     """Client poli : une session, des pauses entre requêtes, des erreurs claires."""
 
-    def __init__(self, domaine: str = "www.vinted.fr", pause_s: float = 6.0):
+    def __init__(self, domaine: str = "www.vinted.fr", pause_s: float = 6.0,
+                 autorisee=lambda: False):
+        self.autorisee = autorisee  # relu avant chaque requête : couper agit tout de suite
         self.domaine = domaine
         self.pause_s = pause_s
         self.session = requests.Session(impersonate="chrome")
         self._derniere = 0.0
         self._initialisee = False
         self._annexes_apres: dict[str, float] = {}  # après un refus, heure du prochain essai
+
+    def _verifier_autorisation(self):
+        if not self.autorisee():
+            raise CollecteCoupee("La lecture de Vinted est coupée")
 
     def _attendre(self):
         reste = self.pause_s - (time.monotonic() - self._derniere)
@@ -119,6 +129,7 @@ class ClientVinted:
         """Une requête, avec deux nouveaux essais en cas de souci de réseau."""
         for essai in range(3):
             self._attendre()
+            self._verifier_autorisation()
             try:
                 return self.session.get(url, timeout=20, **kwargs)
             except Exception as e:  # réseau, délai dépassé
@@ -206,6 +217,7 @@ class ClientVinted:
 
     def image(self, url: str) -> bytes:
         """Une photo, lue sur le serveur d'images de Vinted (pas de pause nécessaire)."""
+        self._verifier_autorisation()
         adresse = urlsplit(url)
         if adresse.scheme != "https" or not (adresse.hostname or "").endswith(".vinted.net"):
             raise ErreurCollecte("Adresse de photo inattendue")

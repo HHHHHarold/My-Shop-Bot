@@ -144,7 +144,7 @@ def test_montage(nombre, taille):
 
 def test_photos_lues_seulement_chez_vinted():
     with pytest.raises(ErreurCollecte):
-        ClientVinted().image("https://exemple.fr/a.jpg")
+        ClientVinted(autorisee=lambda: True).image("https://exemple.fr/a.jpg")
 
 
 def test_les_pages_sont_lues_une_seule_fois(tel):
@@ -226,7 +226,7 @@ def test_client_profil_refuse_sans_bloquer_le_catalogue():
         code = 403 if "/users/" in url else 200
         return SimpleNamespace(status_code=code, headers={}, url=url, text="",
                                json=lambda: {"items": []})
-    client = ClientVinted(pause_s=0)
+    client = ClientVinted(pause_s=0, autorisee=lambda: True)
     client.session = SimpleNamespace(get=get)
     for _ in range(2):
         with pytest.raises(ErreurCollecte) as e:

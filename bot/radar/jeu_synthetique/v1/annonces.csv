@@ -1,0 +1,13 @@
+type,source,id_source,url,titre,categorie,marque,modele,variante,taille,dimensions,etat,preuve_attribution,pays,devise,prix,port_entrant,protection,taxes_douane,remise_en_etat,date_publication
+synthetique,demo,S-001,https://exemple.invalid/annonces/S-001,Barbour Bedale marine taille M,Vestes,Barbour,Bedale,Marine,M,,Très bon état,etiquette,FR,EUR,50,5,5,,,H-3
+synthetique,demo,S-002,https://exemple.invalid/annonces/S-002,Vase boule signé Élise Morand,Céramique,Élise Morand,Atelier des Tilleuls,vase boule,,H 25 x Ø 12 cm,Très bon état,signature,FR,EUR,60,8,4,,,J-1
+synthetique,demo,S-003,https://exemple.invalid/annonces/S-003,Barbour Bedale olive taille M,Vestes,Barbour,Bedale,olive,M,,Très bon état,etiquette,FR,EUR,45,5,5,,,H-5
+synthetique,demo,S-004,https://exemple.invalid/annonces/S-004,Vase dans le goût d'Élise Morand,Céramique,Élise Morand,Atelier des Tilleuls,vase,,H 25 x D 12 cm,Très bon état,dans le goût de,FR,EUR,40,8,4,,,J-1
+synthetique,demo,S-005,https://exemple.invalid/annonces/S-005,"Vase Élise Morand, cachet de l'atelier",Céramique,Élise Morand,Atelier des Tilleuls,vase,,H 250 x D 121 mm,Très bon état,cachet_atelier,CH,CHF,55,14,0,,,J-2
+synthetique,demo,S-006,https://exemple.invalid/annonces/S-006,Barbour Bedale navy M,Vestes,Barbour,Bedale,navy,M,,Très bon état,etiquette,FR,EUR,72,5,5,,,H-8
+synthetique,demo,S-007,https://exemple.invalid/annonces/S-007,Veste Barbour Bedale bleu marine,Vestes,Barbour,Bedale,bleu marine,M,,Très bon état,etiquette,FR,EUR,48,,5,,,H-1
+synthetique,demo,S-008,https://exemple.invalid/annonces/S-008,Lot de 2 Barbour Bedale marine,Vestes,Barbour,Bedale,marine,M,,Bon état,,FR,EUR,80,5,6,,,J-1
+synthetique,demo,S-009,https://exemple.invalid/annonces/S-009,Levi's 501 brut W32 L34,Pantalons,Levi's,501,brut,W32/L34,,Très bon état,,FR,EUR,18,,2,,,H-6
+synthetique,demo,S-010,https://exemple.invalid/annonces/S-010,"Barbour Bedale marine, taille non précisée",Vestes,Barbour,Bedale,marine,,,Très bon état,,FR,EUR,40,5,4,,,
+synthetique,demo,S-011,https://exemple.invalid/annonces/S-011,Barbour Beaufort noir L,Vestes,Barbour,Beaufort,noir,L,,Très bon état,,FR,EUR,55,5,5,,,H-2
+synthetique,demo,S-012,https://exemple.invalid/annonces/S-012,"Vase Élise Morand signé, petit format",Céramique,Élise Morand,Atelier des Tilleuls,vase,,H 15 x D 8 cm,Bon état,signature,FR,EUR,30,8,3,,,J-3

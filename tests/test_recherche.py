@@ -39,7 +39,9 @@ def bot(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "envoyer", lambda t, c, texte, photo="", clavier=None: alertes.append(texte) or True)
     c = SimpleNamespace(reglages={}, etats_bonus={}, telegram_token="t", telegram_chat_id="1",
                         recherches=[])
-    return SimpleNamespace(c=c, base=Base(str(tmp_path / "t.db")), alertes=alertes)
+    base = Base(str(tmp_path / "t.db"))
+    base.ecrire("collecte", "1")
+    return SimpleNamespace(c=c, base=base, alertes=alertes)
 
 
 def test_comprendre():
@@ -165,7 +167,7 @@ def test_client_s_arrete_vite(reponses, appels, erreur):
         return SimpleNamespace(status_code=r[0], headers=r[1], url=url, text="",
                                json=lambda: {"items": []})
 
-    client = ClientVinted(pause_s=0)
+    client = ClientVinted(pause_s=0, autorisee=lambda: True)
     client.session = SimpleNamespace(get=get)
     if erreur:
         with pytest.raises(erreur):

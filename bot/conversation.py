@@ -18,6 +18,7 @@ from .scoring import message_negociation, normaliser, offres
 
 MAINTENANT = "maintenant"
 MISE_A_JOUR = "mise à jour"
+ADRESSE_RADAR = "http://127.0.0.1:8321"
 
 
 @dataclass
@@ -36,7 +37,9 @@ class VoirAnnonces:
 
 
 AIDE = (
-    "Je surveille Vinted et je t'envoie les bonnes affaires : au moins 30 % sous le prix habituel.\n\n"
+    "Je repère les bonnes affaires et je t'explique pourquoi. Le radar analyse les annonces que "
+    "tu ajoutes. Quand la lecture de Vinted est active, je surveille aussi tes recherches : au "
+    "moins 30 % sous le prix habituel.\n\n"
     "Sous chaque annonce :\n"
     "<b>Intéressé</b> : le lien et un message d'offre prêt à copier\n"
     "<b>Ignorer</b> : tu ne la vois plus, et j'apprends tes goûts\n"
@@ -56,6 +59,16 @@ ARNAQUES_ACTIF = (
     "<b>Légers</b> : une seule photo, description presque vide, main propre uniquement.\n\n"
     "Un prix bas ne compte jamais contre une annonce."
 )
+
+COLLECTE_COUPEE = (
+    "La lecture automatique de Vinted est <b>coupée</b>. Je ne cherche plus d'annonces tout seul.\n\n"
+    "Tes recherches et tes favoris sont gardés. Pour analyser une annonce, ajoute-la dans le radar."
+)
+COLLECTE_ACTIVE = (
+    "La lecture automatique de Vinted est <b>active</b>. Je lis les nouvelles annonces et je "
+    "t'alerte.\n\nVinted l'interdit dans ses conditions et peut bloquer ta connexion."
+)
+RE_LIEN_VINTED = re.compile(r"https?://(www\.)?vinted\.[a-z.]+/", re.IGNORECASE)
 
 QUESTIONS = {
     "texte": "Que cherches-tu ? Écris la marque et le modèle, par exemple "
@@ -143,8 +156,9 @@ def _lien(a) -> str:
 class Conversation:
     """Reçoit un message ou un appui sur un bouton, renvoie ce qu'il faut afficher."""
 
-    def __init__(self, base, mise_a_jour: bool = False):
+    def __init__(self, base, mise_a_jour: bool = False, radar=None):
         self.base = base
+        self.radar = radar              # fonction qui résume les décisions du radar
         self.mise_a_jour = mise_a_jour  # le lanceur sait-il installer une nouvelle version ?
         self.demande = None             # travail à confier au fil Vinted après la réponse
         self._dialogue = int(time.time()) % 100_000  # distingue les anciens boutons des actuels
@@ -172,12 +186,20 @@ class Conversation:
 
     # --- messages tapés et menu
     def repondre(self, message: str) -> Reponse:
+        return self._sans_collecte(self._repondre(message))
+
+    def _repondre(self, message: str) -> Reponse:
         self.demande = None
         texte = message.strip()
         texte = claviers.commande_du_menu(texte)
         commande, _, reste = texte.partition(" ")
         commande = commande.lower().split("@")[0]  # /cherche@MonBot -> /cherche
 
+        if RE_LIEN_VINTED.search(texte):
+            self._fermer()
+            return self._dire("Je n'ouvre pas les pages Vinted moi-même. Pour savoir si cette annonce "
+                              "vaut le coup, colle ce lien dans le radar, sur l'ordinateur où tourne "
+                              f"le bot :\n{ADRESSE_RADAR}/ajouter")
         if not commande.startswith("/"):
             if self.cle == "autre_taille":
                 return self._autre_taille_ecrite(texte)
@@ -187,7 +209,7 @@ class Conversation:
 
         self._fermer()
         if commande == "/start":
-            return self._dire("Bonjour ! Je surveille Vinted pour toi. "
+            return self._dire("Bonjour ! Je repère les bonnes affaires pour toi. "
                               "Touche « Nouvelle recherche » pour commencer.")
         if commande in ("/aide", "/help", "/menu"):
             return self._aide()
@@ -214,7 +236,13 @@ class Conversation:
                               "Touche « Relancer les alertes » quand tu veux.")
         if commande == "/reprise":
             self.base.ecrire("pause", "0")
-            return self._dire("C'est reparti, je surveille.")
+            return self._dire("C'est reparti, je surveille." if self.base.collecte_active() else
+                              "C'est relancé, mais la lecture de Vinted est coupée : touche « Aide » "
+                              "pour la rallumer.")
+        if commande == "/radar":
+            return self._radar()
+        if commande == "/collecte":
+            return self._collecte()
         if commande == "/arnaques":
             return self._arnaques()
         if commande == "/maintenant":
@@ -223,10 +251,34 @@ class Conversation:
         return self._aide()
 
     def _aide(self) -> Reponse:
-        boutons = [[bouton(claviers.NOUVELLE, "m:cherche")]]
+        boutons = [[bouton(claviers.NOUVELLE, "m:cherche")], [bouton("Radar", "m:radar")],
+                   [bouton("Lecture de Vinted : "
+                           + ("active" if self.base.collecte_active() else "coupée"), "m:collecte")]]
         if self.mise_a_jour:
             boutons.append([bouton("Mettre à jour le bot", "m:maj")])
         return Reponse(AIDE, lignes(*boutons))
+
+    # --- radar et lecture de Vinted
+    def _radar(self) -> Reponse:
+        return Reponse(self.radar() if self.radar else "Le radar n'est pas disponible ici.",
+                       self._menu())
+
+    def _collecte(self, remplace: bool = False) -> Reponse:
+        if self.base.collecte_active():
+            return Reponse(COLLECTE_ACTIVE, lignes([bouton("Couper", "m:collecte_non")]), remplace)
+        return Reponse(COLLECTE_COUPEE, lignes([bouton("Ouvrir le radar", "m:radar")],
+                                               [bouton("Rallumer", "m:collecte_oui")]), remplace)
+
+    def _sans_collecte(self, reponse: Reponse) -> Reponse:
+        """Lecture coupée : dire que rien n'est cherché, au lieu de promettre une réponse."""
+        if self.demande in (None, MISE_A_JOUR) or self.base.collecte_active():
+            return reponse
+        creee, self.demande = self.demande, None
+        coupee = self._collecte(reponse.remplace)
+        if isinstance(creee, Recherche):
+            coupee.texte = (f"C'est noté (recherche n° {creee.id}) :\n{decrire(creee)}\n\n"
+                            + coupee.texte)
+        return coupee
 
     def _arnaques(self, remplace: bool = False) -> Reponse:
         if self.base.lire("anti_arnaques", "1") == "1":
@@ -257,6 +309,9 @@ class Conversation:
 
     # --- appuis sur les boutons
     def appuyer(self, etiquette: str) -> Reponse:
+        return self._sans_collecte(self._appuyer(etiquette))
+
+    def _appuyer(self, etiquette: str) -> Reponse:
         self.demande = None
         famille, _, reste = etiquette.partition(":")
         if famille == "q":
@@ -277,6 +332,13 @@ class Conversation:
             return replace(self._liste(), remplace=True)
         if reste == "ecartees":
             return self._ecartees()
+        if reste == "radar":
+            return self._radar()
+        if reste == "collecte":
+            return self._collecte()
+        if reste in ("collecte_oui", "collecte_non"):
+            self.base.ecrire("collecte", "1" if reste == "collecte_oui" else "0")
+            return self._collecte(remplace=True)
         if reste in ("arnaques_oui", "arnaques_non"):
             self.base.ecrire("anti_arnaques", "1" if reste == "arnaques_oui" else "0")
             return self._arnaques(remplace=True)
@@ -541,6 +603,8 @@ class Conversation:
                for x in self.base.recherches()):
             return Reponse(bulle="Je surveille déjà cette taille.")
         r.id = self.base.ajouter_recherche(r)
+        if not self.base.collecte_active():
+            return Reponse(f"C'est noté (recherche n° {r.id}) :\n{decrire(r)}\n\n{COLLECTE_COUPEE}")
         return Reponse(f"C'est noté, je te préviens (recherche n° {r.id}) :\n{decrire(r)}",
                        claviers.regler(r.id))
 

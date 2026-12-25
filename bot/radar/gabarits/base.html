@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block titre %}Radar{% endblock %}</title>
+<link rel="stylesheet" href="/statique/radar.css">
+</head>
+<body>
+<header class="haut">
+  <a class="marque" href="/radar/alertes">Radar</a>
+  <nav>
+    <a href="/radar/alertes">Annonces</a>
+    <a href="/ajouter">Ajouter</a>
+    <a href="/importer">Importer</a>
+    <a href="/profils">Profils</a>
+    <a href="/ventes">Ventes</a>
+    <a href="/envois">Envois</a>
+    <a href="/mesures">Mesures</a>
+  </nav>
+</header>
+{% if demo %}<p class="bandeau">Démonstration : annonces, ventes et prix sont inventés.</p>{% endif %}
+<main>
+{% block contenu %}{% endblock %}
+</main>
+<footer>Le radar ne lit jamais Vinted et n'achète rien. Il ne garantit pas l'authenticité d'un article.</footer>
+</body>
+</html>
