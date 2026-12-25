@@ -6,14 +6,16 @@
 Lancement : python -m bot.serveur
 """
 import logging
+import queue
 import threading
 import time
 
 from . import config as cfg
+from .bilan import bilan_general, premier_bilan
 from .collecte import ClientVinted
 from .conversation import Conversation
 from .db import Base
-from .main import passe
+from .main import passe, traiter
 from .telegram import appeler
 
 log = logging.getLogger("bot.serveur")
@@ -29,21 +31,56 @@ COMMANDES = [
 ]
 
 
-def boucle_vinted(c, reveil: threading.Event, arret: threading.Event):
-    """Fil de fond : une passe Vinted, puis attente (ou réveil par /maintenant)."""
+PAGES_PREMIERE_FOIS = 3  # une nouvelle recherche remonte plus loin que les nouveautés
+MAINTENANT = "maintenant"
+
+
+def dire(c, texte: str):
+    appeler(c.telegram_token, "sendMessage", chat_id=c.telegram_chat_id, text=texte,
+            parse_mode="HTML", disable_web_page_preview=True)
+
+
+def passe_complete(c, base: Base, client: ClientVinted, demandee: bool = False):
+    """Vérifie toutes les recherches. Demandée par /maintenant, elle répond toujours."""
+    if base.lire("pause") == "1" and not demandee:
+        return
+    try:
+        bilans = passe(c, base, client, c.recherches + base.recherches())
+        if demandee:
+            dire(c, bilan_general(bilans))
+    except Exception:
+        log.exception("Erreur pendant la passe Vinted")
+        if demandee:
+            dire(c, "Oups, la vérification a échoué de mon côté. Je réessaie bientôt.")
+
+
+def premiere_fois(c, base: Base, client: ClientVinted, recherche):
+    """Lance une recherche tout juste créée et raconte le résultat."""
+    try:
+        dire(c, premier_bilan(traiter(c, base, client, recherche, pages=PAGES_PREMIERE_FOIS)))
+    except Exception:
+        log.exception("Erreur pendant la première recherche")
+        dire(c, f"Oups, je n'ai pas pu vérifier la recherche n° {recherche.id}. "
+                "Elle est enregistrée, je réessaie bientôt.")
+
+
+def boucle_vinted(c, demandes: queue.Queue):
+    """Fil de fond, seul à parler à Vinted : une passe toutes les N minutes et, entre
+    deux, les demandes venues de Telegram (nouvelle recherche ou /maintenant)."""
     base = Base(c.db_path)  # connexion propre à ce fil
     client = ClientVinted(c.domaine, c.reglages.get("pause_entre_requetes_s", 6))
     intervalle = c.reglages.get("intervalle_minutes", 5) * 60
-    while not arret.is_set():
-        if base.lire("pause") != "1":
-            recherches = c.recherches + base.recherches()
-            if recherches:
-                try:
-                    passe(c, base, client, recherches)
-                except Exception:
-                    log.exception("Erreur pendant la passe Vinted")
-        reveil.wait(intervalle)
-        reveil.clear()
+    prochaine = time.monotonic()
+    while True:
+        try:
+            demande = demandes.get(timeout=max(0, prochaine - time.monotonic()))
+        except queue.Empty:
+            demande = None
+        if demande is None or demande == MAINTENANT:
+            passe_complete(c, base, client, demandee=demande == MAINTENANT)
+            prochaine = time.monotonic() + intervalle
+        else:
+            premiere_fois(c, base, client, demande)
 
 
 def main():
@@ -54,8 +91,8 @@ def main():
 
     base = Base(c.db_path)
     conv = Conversation(base)
-    reveil, arret = threading.Event(), threading.Event()
-    threading.Thread(target=boucle_vinted, args=(c, reveil, arret), daemon=True).start()
+    demandes: queue.Queue = queue.Queue()
+    threading.Thread(target=boucle_vinted, args=(c, demandes), daemon=True).start()
 
     appeler(c.telegram_token, "setMyCommands", commands=COMMANDES)
     appeler(c.telegram_token, "sendMessage", chat_id=c.telegram_chat_id,
@@ -77,17 +114,20 @@ def main():
             # Sécurité : le bot n'obéit qu'à ta conversation.
             if chat != str(c.telegram_chat_id) or not texte:
                 continue
+            demande = None
             if texte.lower().startswith("/maintenant"):
-                reveil.set()
-                reponse = "🔎 Je vérifie Vinted maintenant, les alertes arrivent dans un instant."
+                demande = MAINTENANT
+                reponse = "🔎 Je vérifie Vinted maintenant, je te dis ce que ça donne."
             else:
                 try:
                     reponse = conv.repondre(texte)
+                    demande = conv.nouvelle
                 except Exception:
                     log.exception("Erreur en traitant un message")
                     reponse = "Oups, une erreur de mon côté. Réessaie ou envoie /aide."
-            appeler(c.telegram_token, "sendMessage", chat_id=chat, text=reponse,
-                    parse_mode="HTML", disable_web_page_preview=True)
+            dire(c, reponse)
+            if demande:  # après la confirmation, pour garder les messages dans l'ordre
+                demandes.put(demande)
 
 
 if __name__ == "__main__":

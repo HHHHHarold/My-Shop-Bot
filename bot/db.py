@@ -25,13 +25,14 @@ class Base:
         self.cx = sqlite3.connect(chemin)
         self.cx.executescript(SCHEMA)
 
-    def deja_vue(self, annonce_id: int) -> bool:
-        return self.cx.execute("SELECT 1 FROM annonces WHERE id = ?",
+    def deja_envoyee(self, annonce_id: int) -> bool:
+        """Une annonce écartée reste candidate : une autre recherche peut la vouloir."""
+        return self.cx.execute("SELECT 1 FROM annonces WHERE id = ? AND envoyee = 1",
                                (annonce_id,)).fetchone() is not None
 
     def enregistrer(self, annonce, profil: str, ev=None, envoyee: bool = False):
         self.cx.execute(
-            "INSERT OR IGNORE INTO annonces (id, profil, marque, titre, taille, etat, prix,"
+            "INSERT OR REPLACE INTO annonces (id, profil, marque, titre, taille, etat, prix,"
             " prix_marche, score, url, envoyee, vue_le) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
             (annonce.id, profil, annonce.marque, annonce.titre, annonce.taille, annonce.etat,
              annonce.prix, ev.prix_marche if ev else None, ev.score if ev else None,

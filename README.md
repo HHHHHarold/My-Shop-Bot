@@ -73,7 +73,11 @@ C'est la version normale : le bot répond tout de suite sur Telegram et vérifie
 | `/pause`, `/reprise` | coupe ou relance les alertes |
 | `/maintenant` | vérifie Vinted tout de suite |
 
+Juste après `/cherche`, le bot regarde Vinted et répond : les 3 meilleures annonces du moment, ou la raison pour laquelle il n'y a rien.
+
 Une annonce n'est signalée que si tous les mots cherchés sont dans sa marque ou son titre, à la bonne taille, au bon état et sous ton prix maximum. Sans prix maximum, seules les vraies bonnes affaires passent.
+
+Le type de vêtement est reconnu même avec une faute ou au pluriel. Si tu en donnes plusieurs (`t-shirt cardigan Universal Works`), le bot cherche l'un **ou** l'autre.
 
 ## Réglages
 
@@ -88,5 +92,7 @@ Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tai
 | `bot/telegram.py` | message avec photo, prix, marge, offre et texte de négociation |
 | `bot/db.py` | historique `vinted.db` (pas de doublons), recherches, pause |
 | `bot/conversation.py` | dialogue Telegram (/cherche, /liste, /stop…) |
+| `bot/requete.py` | comprend le texte d'une recherche (type de vêtement, fautes) |
+| `bot/bilan.py` | messages de résultat après /cherche et /maintenant |
 | `bot/serveur.py` | version toujours allumée pour le serveur |
 | `deploy/installer.sh` | installation et mise à jour du serveur en une ligne |

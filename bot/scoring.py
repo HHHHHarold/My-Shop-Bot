@@ -63,7 +63,7 @@ ORDRE_ETATS = ["Neuf avec étiquette", "Neuf sans étiquette", "Très bon état"
                "Satisfaisant"]
 
 
-def _normaliser(texte: str) -> str:
+def normaliser(texte: str) -> str:
     texte = unicodedata.normalize("NFKD", texte.lower())
     texte = "".join(c for c in texte if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", " ", texte.replace("'", "")).strip()
@@ -72,8 +72,8 @@ def _normaliser(texte: str) -> str:
 def correspond(annonce: Annonce, texte: str) -> bool:
     """Tous les mots de la recherche (« barbour beaufort ») doivent figurer
     dans la marque ou le titre de l'annonce."""
-    cible = " " + _normaliser(f"{annonce.marque} {annonce.titre}") + " "
-    mots = [m for m in _normaliser(texte).split() if len(m) > 1]
+    cible = " " + normaliser(f"{annonce.marque} {annonce.titre}") + " "
+    mots = [m for m in normaliser(texte).split() if len(m) > 1]
     return all(f" {m} " in cible for m in mots)
 
 
