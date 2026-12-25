@@ -7,6 +7,7 @@ Lancement : python -m bot.serveur
 """
 import logging
 import queue
+import subprocess
 import threading
 import time
 
@@ -33,6 +34,15 @@ COMMANDES = [
 
 PAGES_PREMIERE_FOIS = 3  # une nouvelle recherche remonte plus loin que les nouveautés
 MAINTENANT = "maintenant"
+
+
+def version() -> str:
+    """Identifiant court du code installé, pour vérifier qu'une mise à jour est passée."""
+    try:
+        return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=cfg.RACINE,
+                              capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
 
 
 def dire(c, texte: str):
@@ -95,8 +105,8 @@ def main():
     threading.Thread(target=boucle_vinted, args=(c, demandes), daemon=True).start()
 
     appeler(c.telegram_token, "setMyCommands", commands=COMMANDES)
-    appeler(c.telegram_token, "sendMessage", chat_id=c.telegram_chat_id,
-            text="🟢 Bot Vinted démarré. Envoie /aide pour voir ce que je sais faire.")
+    dire(c, f"🟢 Bot Vinted démarré (version {version() or 'inconnue'}). "
+            "Envoie /aide pour voir ce que je sais faire.")
     log.info("Bot démarré, en attente des messages Telegram")
 
     decalage = None

@@ -18,10 +18,14 @@ id "$UTILISATEUR" >/dev/null 2>&1 || useradd --system --create-home --shell /usr
 echo "== Récupération du code =="
 git config --global --add safe.directory "$DOSSIER"
 if [ -d "$DOSSIER/.git" ]; then
-  git -C "$DOSSIER" pull --ff-only
+  # Toujours la version principale, même si le serveur avait été installé depuis une autre branche.
+  git -C "$DOSSIER" fetch -q origin +refs/heads/main:refs/remotes/origin/main
+  git -C "$DOSSIER" checkout -q -B main origin/main
 else
   git clone -q "$DEPOT" "$DOSSIER"
 fi
+
+echo "Version : $(git -C "$DOSSIER" log -1 --format="%h %s")"
 
 python3 -m venv "$DOSSIER/.venv"
 "$DOSSIER/.venv/bin/pip" install -q --upgrade pip
