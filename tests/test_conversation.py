@@ -29,6 +29,9 @@ def test_correspond_exige_tous_les_mots():
     assert not correspond(annonce(1, 10, titre="Veste Bedale"), "Barbour Beaufort")
     assert correspond(annonce(1, 10, titre="Jean 503", marque="Levi's"), "Levi's 503")
     assert correspond(annonce(1, 10, titre="Pull", marque="Agnès b."), "agnes b")
+    works = annonce(1, 10, titre="Cardigan", marque="Universal Works")
+    assert correspond(works, "Universal work") and correspond(works, "Universals Works")
+    assert not correspond(works, "Universal Workshop")
 
 
 def test_etat_minimum():

@@ -69,12 +69,19 @@ def normaliser(texte: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", texte.replace("'", "")).strip()
 
 
+def _formes(mot: str) -> set[str]:
+    """« work » et « works » se valent : un s final oublié ne doit pas tout bloquer."""
+    if len(mot) < 4:
+        return {mot}
+    return {mot, mot + "s", mot.removesuffix("s")}
+
+
 def correspond(annonce: Annonce, texte: str) -> bool:
     """Tous les mots de la recherche (« barbour beaufort ») doivent figurer
     dans la marque ou le titre de l'annonce."""
     cible = " " + normaliser(f"{annonce.marque} {annonce.titre}") + " "
     mots = [m for m in normaliser(texte).split() if len(m) > 1]
-    return all(f" {m} " in cible for m in mots)
+    return all(any(f" {f} " in cible for f in _formes(m)) for m in mots)
 
 
 def etat_suffisant(etat: str, etat_min: str) -> bool:
