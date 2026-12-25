@@ -11,7 +11,7 @@ import logging
 from dataclasses import dataclass, field
 
 from . import config as cfg
-from .collecte import Annonce, ClientVinted, ErreurCollecte, filtrer_tailles
+from .collecte import Annonce, ClientVinted, ErreurCollecte, VintedInjoignable, filtrer_tailles
 from .config import Recherche
 from .db import Base
 from .requete import comprendre
@@ -32,23 +32,24 @@ class Bilan:
     candidates: list[tuple[Annonce, Evaluation | None]] = field(default_factory=list)
     envoyees: int = 0
     deja_envoyees: int = 0
-    erreur: bool = False  # Vinted n'a pas répondu à au moins une requête
+    erreur: ErreurCollecte | None = None  # dernière requête restée sans réponse
 
 
-def _lire_pages(client, texte: str, nombre: int, pages: int) -> tuple[list[Annonce], bool]:
-    """Renvoie les annonces lues (sans doublon) et True si Vinted a fait défaut."""
+def _lire_pages(client, texte: str, nombre: int, pages: int
+                ) -> tuple[list[Annonce], ErreurCollecte | None]:
+    """Renvoie les annonces lues (sans doublon) et l'erreur éventuelle."""
     annonces: dict[int, Annonce] = {}
     for page in range(1, pages + 1):
         try:
             lot = client.rechercher(texte, nombre, page)
         except ErreurCollecte as e:
-            log.error("%s : on passe à la suite", e)
-            return list(annonces.values()), True
+            log.error("%s", e)
+            return list(annonces.values()), e
         nouvelles = [a for a in lot if a.id not in annonces]
         if not nouvelles:
             break
         annonces.update((a.id, a) for a in nouvelles)
-    return list(annonces.values()), False
+    return list(annonces.values()), None
 
 
 def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bool = False,
@@ -61,7 +62,7 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
         log.info("Recherche « %s » pour %s", variante.texte, recherche.profil)
         annonces, erreur = _lire_pages(client, variante.texte,
                                        r.get("annonces_par_recherche", 48), pages)
-        bilan.erreur = bilan.erreur or erreur
+        bilan.erreur = erreur or bilan.erreur
         bilan.lues += len(annonces)
 
         # Comparables : même marque et même type d'article, toutes tailles. On ne mélange
@@ -94,13 +95,21 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
             if ok:  # en cas d'échec, l'annonce sera retentée au prochain passage
                 base.enregistrer(a, recherche.profil, ev, envoyee=True)
                 bilan.envoyees += 1
+        if isinstance(erreur, VintedInjoignable):
+            break
     return bilan
 
 
 def passe(c, base: Base, client: ClientVinted, recherches: list,
           essai: bool = False) -> list[Bilan]:
     """Lance chaque recherche une fois, envoie les alertes et renvoie les bilans."""
-    bilans = [traiter(c, base, client, r, essai) for r in recherches]
+    bilans: list[Bilan] = []
+    for r in recherches:
+        panne = bilans[-1].erreur if bilans else None
+        if isinstance(panne, VintedInjoignable):  # pas la peine d'essayer les suivantes
+            bilans.append(Bilan(r, erreur=panne))
+        else:
+            bilans.append(traiter(c, base, client, r, essai))
     log.info("Terminé : %d alerte(s) envoyée(s)", sum(b.envoyees for b in bilans))
     return bilans
 

@@ -13,7 +13,15 @@ log = logging.getLogger(__name__)
 
 
 class ErreurCollecte(Exception):
-    pass
+    """Une requête a échoué, les suivantes peuvent réussir."""
+
+
+class VintedInjoignable(ErreurCollecte):
+    """Inutile d'insister : Vinted ne répond pas du tout, ou nous refuse."""
+
+
+class VintedBloque(VintedInjoignable):
+    """Vinted refuse ce serveur (protection anti-robots ou trop de requêtes)."""
 
 
 @dataclass
@@ -103,43 +111,46 @@ class ClientVinted:
             time.sleep(reste)
         self._derniere = time.monotonic()
 
-    def _get(self, url: str, **kwargs):
+    def _demander(self, url: str, **kwargs):
+        """Une requête, avec deux nouveaux essais en cas de souci de réseau."""
         for essai in range(3):
             self._attendre()
             try:
-                r = self.session.get(url, timeout=20, **kwargs)
+                return self.session.get(url, timeout=20, **kwargs)
             except Exception as e:  # réseau, délai dépassé
                 log.warning("Requête échouée (%s), essai %d/3", e, essai + 1)
-                continue
+        raise VintedInjoignable("Vinted injoignable après 3 essais")
+
+    def _refuser_si_bloque(self, r):
+        """Un refus ne se règle pas en insistant : on s'arrête et on le dit."""
+        if r.headers.get("cf-mitigated") or r.status_code == 429:
+            self._initialisee = False
+            raise VintedBloque(f"Vinted refuse ce serveur (réponse {r.status_code})")
+
+    def _get(self, url: str, **kwargs):
+        for _ in range(2):
+            self._initialiser()
+            r = self._demander(url, **kwargs)
+            self._refuser_si_bloque(r)
             if r.status_code == 200:
                 return r
-            if r.status_code in (401, 403):
-                # cookie expiré ou blocage : on recrée la session une fois
-                log.warning("Vinted répond %s, nouvelle session", r.status_code)
-                self._initialisee = False
-                self._initialiser()
-                continue
-            if r.status_code == 429:
-                log.warning("Trop de requêtes, pause longue")
-                time.sleep(60 * (essai + 1))
-                continue
-            log.warning("Réponse inattendue %s sur %s : %s", r.status_code, r.url,
-                        r.text[:200].replace("\n", " "))
-        raise ErreurCollecte(f"Échec après 3 essais : {url}")
+            if r.status_code not in (401, 403):
+                log.warning("Réponse inattendue %s sur %s : %s", r.status_code, r.url,
+                            r.text[:200].replace("\n", " "))
+                raise ErreurCollecte(f"Réponse {r.status_code} de Vinted")
+            # Cookie sans doute expiré : une seule nouvelle session.
+            log.warning("Vinted répond %s, nouvelle session", r.status_code)
+            self._initialisee = False
+        raise VintedBloque(f"Vinted refuse ce serveur (réponse {r.status_code})")
 
     def _initialiser(self):
         """La page d'accueil fournit le cookie de session anonyme exigé par l'API."""
         if self._initialisee:
             return
-        self._attendre()
-        try:
-            self.session.get(f"https://{self.domaine}/", timeout=20)
-        except Exception as e:
-            raise ErreurCollecte(f"Vinted injoignable : {e}") from e
+        self._refuser_si_bloque(self._demander(f"https://{self.domaine}/"))
         self._initialisee = True
 
     def rechercher(self, texte: str, nombre: int = 48, page: int = 1) -> list[Annonce]:
-        self._initialiser()
         # Depuis fin 2026 le catalogue est servi par api.vinted.fr/svc-catalogue
         # (l'ancienne adresse /api/v2/catalog/items renvoie 404).
         api = self.domaine.replace("www.", "api.", 1)

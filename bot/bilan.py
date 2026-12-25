@@ -2,6 +2,7 @@
 import html
 from collections import Counter
 
+from .collecte import VintedBloque
 from .conversation import decrire
 from .main import Bilan
 from .requete import comprendre
@@ -23,14 +24,26 @@ def _ligne(annonce, ev) -> str:
             f"{html.escape(annonce.etat).lower()}")
 
 
+def _raison(erreur) -> str:
+    if isinstance(erreur, VintedBloque):
+        return ("Vinted bloque mon serveur (protection anti-robots). "
+                "Ce n'est pas ta recherche qui est en cause.")
+    return "Vinted ne me répond pas pour le moment."
+
+
+def alerte_panne(erreur) -> str:
+    return (f"⚠️ {_raison(erreur)} Je ne peux donc rien te proposer pour l'instant. "
+            "Je réessaie de temps en temps et je te préviens quand ça remarche.")
+
+
 def premier_bilan(b: Bilan) -> str:
     """Réponse envoyée juste après la création d'une recherche."""
     r = b.recherche
     texte = html.escape(comprendre(r.texte).texte)
     if b.erreur and not b.lues:
-        return (f"⚠️ Recherche n° {r.id} : Vinted ne me répond pas pour le moment. "
-                "Elle est bien enregistrée, je réessaie toutes les quelques minutes. "
-                "Envoie /maintenant plus tard pour vérifier.")
+        return (f"⚠️ Recherche n° {r.id} : {_raison(b.erreur)} "
+                "Elle est bien enregistrée, je réessaie de temps en temps "
+                "et je te préviens quand ça remarche.")
     corriger = f"Pour la refaire : /stop {r.id} puis /cherche."
     if not b.correspondent:
         return (f"🤷 Recherche n° {r.id} : je n'ai trouvé aucune annonce récente pour "
@@ -68,6 +81,8 @@ def bilan_general(bilans: list[Bilan]) -> str:
     """Réponse à /maintenant : une ligne par recherche."""
     if not bilans:
         return "Aucune recherche pour l'instant. Envoie /cherche pour en créer une."
+    if all(b.erreur and not b.lues for b in bilans):
+        return alerte_panne(bilans[-1].erreur)
     lignes = ["✅ Vérification terminée :"]
     for b in bilans:
         if b.erreur and not b.lues:
