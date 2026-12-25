@@ -20,7 +20,10 @@ principal() {
   echo "== 1/4 Téléchargement du bot =="
   mkdir -p "$dossier"
   curl -fsSL "https://codeload.github.com/$depot/tar.gz/refs/heads/main" -o "$tmp/bot.tgz"
-  tar -xzf "$tmp/bot.tgz" -C "$dossier" --strip-components 1
+  # Tes réglages (config.yaml) sont gardés s'ils existent déjà.
+  local garder=()
+  [ ! -f "$dossier/config.yaml" ] || garder=(--exclude '*/config.yaml')
+  tar -xzf "$tmp/bot.tgz" -C "$dossier" --strip-components 1 ${garder[@]+"${garder[@]}"}
   curl -fsSL -H "Accept: application/vnd.github.sha" \
     "https://api.github.com/repos/$depot/commits/main" 2>/dev/null | cut -c1-7 > "$dossier/VERSION" || true
 
@@ -57,13 +60,14 @@ principal() {
 
   cat > lancer.command <<'LANCEUR'
 #!/usr/bin/env bash
-# Double-clic pour lancer le bot. Fermer la fenêtre l'arrête.
-cd "$(dirname "$0")"
-echo "Le bot tourne. Laisse cette fenêtre ouverte. Pour l'arrêter : Ctrl + C."
-exec caffeinate -i .venv/bin/python -m bot.serveur
+# Double-clic pour lancer le bot (et le mettre à jour). Fermer la fenêtre l'arrête.
+cd "$(dirname "$0")" && exec bash deploy/lancer-mac.sh
 LANCEUR
   chmod +x lancer.command
+  # Un seul bot à la fois : on arrête celui qui tournerait encore dans une autre fenêtre.
+  pkill -f "python -m bot.serveur" 2>/dev/null && sleep 2 || true
   echo "✅ Installé. J'ouvre le bot dans une nouvelle fenêtre."
+  echo "Tu peux fermer toutes les autres fenêtres du Terminal."
   open lancer.command
 }
 

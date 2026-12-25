@@ -18,6 +18,7 @@ class Recherche:
     prix_max: float | None = None
     etat_min: str = ""
     id: int | None = None
+    filtres: dict = field(default_factory=dict)  # appris avec « Ignorer » : mots, plafond
 
 
 @dataclass

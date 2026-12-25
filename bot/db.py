@@ -18,44 +18,102 @@ CREATE TABLE IF NOT EXISTS recherches (
 );
 CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT);
 """
+# Colonnes ajoutées après la première version : complétées dans les bases existantes.
+AJOUTS = {
+    "annonces": {"recherche_id": "INTEGER", "recherche_texte": "TEXT", "vendeur": "TEXT",
+                 "message": "TEXT",   # texte de l'alerte, pour la réafficher
+                 "avis": "TEXT",      # « oui » (favori), « non » (ignorée) ou vide
+                 "regle": "TEXT"},    # ce que « Ignorer » a fait retenir, pour l'annuler
+    "recherches": {"filtres": "TEXT"},
+}
 
 
 class Base:
     def __init__(self, chemin: str):
         self.cx = sqlite3.connect(chemin)
+        self.cx.row_factory = sqlite3.Row
         self.cx.executescript(SCHEMA)
+        for table, colonnes in AJOUTS.items():
+            presentes = {c["name"] for c in self.cx.execute(f"PRAGMA table_info({table})")}
+            for nom, type_ in colonnes.items():
+                if nom not in presentes:
+                    self.cx.execute(f"ALTER TABLE {table} ADD COLUMN {nom} {type_}")
+        self.cx.commit()
 
     def deja_envoyee(self, annonce_id: int) -> bool:
         """Une annonce écartée reste candidate : une autre recherche peut la vouloir."""
         return self.cx.execute("SELECT 1 FROM annonces WHERE id = ? AND envoyee = 1",
                                (annonce_id,)).fetchone() is not None
 
-    def enregistrer(self, annonce, profil: str, ev=None, envoyee: bool = False):
+    def enregistrer(self, annonce, recherche, ev=None, envoyee: bool = False, message: str = ""):
+        valeurs = {
+            "id": annonce.id, "profil": recherche.profil, "marque": annonce.marque,
+            "titre": annonce.titre, "taille": annonce.taille, "etat": annonce.etat,
+            "prix": annonce.prix, "prix_marche": ev.prix_marche if ev else None,
+            "score": ev.score if ev else None, "url": annonce.url, "envoyee": int(envoyee),
+            "vue_le": datetime.now(timezone.utc).isoformat(), "recherche_id": recherche.id,
+            "recherche_texte": recherche.texte, "vendeur": annonce.vendeur, "message": message}
+        # Sur une annonce déjà connue, ton avis (favori, ignorée) est conservé.
         self.cx.execute(
-            "INSERT OR REPLACE INTO annonces (id, profil, marque, titre, taille, etat, prix,"
-            " prix_marche, score, url, envoyee, vue_le) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (annonce.id, profil, annonce.marque, annonce.titre, annonce.taille, annonce.etat,
-             annonce.prix, ev.prix_marche if ev else None, ev.score if ev else None,
-             annonce.url, int(envoyee), datetime.now(timezone.utc).isoformat()),
-        )
+            f"INSERT INTO annonces ({', '.join(valeurs)}) VALUES ({', '.join('?' * len(valeurs))})"
+            f" ON CONFLICT(id) DO UPDATE SET {', '.join(f'{k} = excluded.{k}' for k in valeurs)}",
+            tuple(valeurs.values()))
         self.cx.commit()
+
+    # --- ton avis sur les annonces
+    def annonce(self, aid: int) -> sqlite3.Row | None:
+        return self.cx.execute("SELECT * FROM annonces WHERE id = ?", (aid,)).fetchone()
+
+    def noter(self, aid: int, avis: str | None, regle: dict | None = None):
+        self.cx.execute("UPDATE annonces SET avis = ?, regle = ?, vue_le = ? WHERE id = ?",
+                        (avis, json.dumps(regle, ensure_ascii=False) if regle else None,
+                         datetime.now(timezone.utc).isoformat(), aid))
+        self.cx.commit()
+
+    def favoris(self, maximum: int = 10) -> list[sqlite3.Row]:
+        return self.cx.execute("SELECT * FROM annonces WHERE avis = 'oui'"
+                               " ORDER BY vue_le DESC LIMIT ?", (maximum,)).fetchall()
+
+    def ignorees(self) -> list[sqlite3.Row]:
+        return self.cx.execute("SELECT id, vendeur, titre FROM annonces"
+                               " WHERE avis = 'non'").fetchall()
+
+    def vendeurs_masques(self) -> list[str]:
+        return json.loads(self.lire("vendeurs_masques", "[]"))
+
+    def masquer_vendeur(self, nom: str, masque: bool = True):
+        noms = [v for v in self.vendeurs_masques() if v != nom] + ([nom] if masque else [])
+        self.ecrire("vendeurs_masques", json.dumps(noms, ensure_ascii=False))
 
     # --- recherches précises créées depuis Telegram
     def ajouter_recherche(self, r) -> int:
         cur = self.cx.execute(
-            "INSERT INTO recherches (texte, profil, tailles, prix_max, etat_min, cree_le)"
-            " VALUES (?,?,?,?,?,?)",
+            "INSERT INTO recherches (texte, profil, tailles, prix_max, etat_min, cree_le, filtres)"
+            " VALUES (?,?,?,?,?,?,?)",
             (r.texte, r.profil, json.dumps(r.tailles, ensure_ascii=False), r.prix_max,
-             r.etat_min, datetime.now(timezone.utc).isoformat()))
+             r.etat_min, datetime.now(timezone.utc).isoformat(),
+             json.dumps(r.filtres, ensure_ascii=False)))
         self.cx.commit()
         return cur.lastrowid
 
     def recherches(self) -> list:
         from .config import Recherche
-        lignes = self.cx.execute(
-            "SELECT id, texte, profil, tailles, prix_max, etat_min FROM recherches ORDER BY id")
-        return [Recherche(texte=t, profil=p, tailles=json.loads(ta or "[]"), prix_max=pm,
-                          etat_min=em or "", id=i) for i, t, p, ta, pm, em in lignes]
+        return [Recherche(texte=x["texte"], profil=x["profil"],
+                          tailles=json.loads(x["tailles"] or "[]"), prix_max=x["prix_max"],
+                          etat_min=x["etat_min"] or "", id=x["id"],
+                          filtres=json.loads(x["filtres"] or "{}"))
+                for x in self.cx.execute("SELECT * FROM recherches ORDER BY id")]
+
+    def recherche(self, rid: int | None):
+        return next((r for r in self.recherches() if r.id == rid), None)
+
+    def modifier_recherche(self, r):
+        self.cx.execute(
+            "UPDATE recherches SET texte = ?, profil = ?, tailles = ?, prix_max = ?,"
+            " etat_min = ?, filtres = ? WHERE id = ?",
+            (r.texte, r.profil, json.dumps(r.tailles, ensure_ascii=False), r.prix_max,
+             r.etat_min, json.dumps(r.filtres, ensure_ascii=False), r.id))
+        self.cx.commit()
 
     def supprimer_recherche(self, rid: int) -> bool:
         cur = self.cx.execute("DELETE FROM recherches WHERE id = ?", (rid,))

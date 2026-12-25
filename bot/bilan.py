@@ -2,6 +2,7 @@
 import html
 from collections import Counter
 
+from .claviers import NOUVELLE
 from .collecte import VintedBloque
 from .conversation import decrire
 from .main import Bilan
@@ -15,6 +16,27 @@ def _liste(valeurs, maximum: int = 5) -> str:
 
 def _pluriel(n: int, mot: str = "annonce") -> str:
     return f"{n} {mot}{'s' if n > 1 else ''}"
+
+
+def meilleures(b: Bilan, nombre: int = 3) -> list:
+    """Les plus avantageuses d'abord ; sans prix habituel connu, les moins chères ensuite."""
+    return sorted(b.candidates,
+                  key=lambda x: (x[1] is None, -x[1].score if x[1] else 0, x[0].prix))[:nombre]
+
+
+def autre_taille(b: Bilan, montrees: int) -> str:
+    """Conclusion affichée après « Autre taille »."""
+    taille = html.escape(" ou ".join(b.recherche.tailles).replace(".", ","))
+    texte = html.escape(comprendre(b.recherche.texte).texte)
+    if b.erreur and not b.lues:
+        return f"⚠️ {_raison(b.erreur)} Réessaie un peu plus tard."
+    if montrees:
+        trouvees = (f"J'en ai trouvé {len(b.candidates)}, voici les {montrees} plus avantageuses."
+                    if len(b.candidates) > montrees else "C'est tout ce que j'ai trouvé.")
+        return f"👆 « {texte} » en taille {taille}. {trouvees}"
+    vues = _liste(a.taille for a in b.correspondent)
+    return (f"🤷 Rien en taille {taille} pour « {texte} » en ce moment."
+            + (f" Tailles vues : {vues}." if vues else ""))
 
 
 def _ligne(annonce, ev) -> str:
@@ -44,26 +66,27 @@ def premier_bilan(b: Bilan) -> str:
         return (f"⚠️ Recherche n° {r.id} : {_raison(b.erreur)} "
                 "Elle est bien enregistrée, je réessaie de temps en temps "
                 "et je te préviens quand ça remarche.")
-    corriger = f"Pour la refaire : /stop {r.id} puis /cherche."
     if not b.correspondent:
         return (f"🤷 Recherche n° {r.id} : je n'ai trouvé aucune annonce récente pour "
-                f"« {texte} ». Vérifie l'orthographe de la marque, ou mets moins de mots. "
-                f"{corriger}\nSinon je continue de surveiller.")
+                f"« {texte} ». Vérifie l'orthographe de la marque, ou mets moins de mots.\n"
+                "Sinon je continue de surveiller.")
     total = _pluriel(len(b.correspondent))
     if not b.bonne_taille:
         return (f"🤷 Recherche n° {r.id} : {total} pour « {texte} », mais aucune en taille "
                 f"{html.escape(' ou '.join(r.tailles))}. Tailles vues : "
                 f"{_liste(a.taille for a in b.correspondent)}.\n"
-                f"Je te préviens dès qu'il y en a une. {corriger}")
+                "Je te préviens dès qu'il y en a une.")
+    if not b.candidates and b.ecartees:
+        return (f"🤷 Recherche n° {r.id} : je n'ai trouvé que des annonces que tu as ignorées ou "
+                "qui ressemblent à ce que tu ne veux plus voir.\n"
+                "Je te préviens dès qu'il y en a une autre.")
     if not b.candidates:
         return (f"🤷 Recherche n° {r.id} : {_pluriel(len(b.bonne_taille))} à ta taille, mais "
                 f"aucune en état « {html.escape(r.etat_min).lower()} » ou mieux. États vus : "
                 f"{_liste(a.etat for a in b.bonne_taille).lower()}.\n"
-                f"Je te préviens dès qu'il y en a une. {corriger}")
+                "Je te préviens dès qu'il y en a une.")
 
-    # Les plus avantageuses d'abord ; sans prix habituel connu, les moins chères ensuite.
-    meilleures = sorted(b.candidates,
-                        key=lambda x: (x[1] is None, -x[1].score if x[1] else 0, x[0].prix))[:3]
+    choix = meilleures(b)
     alertes = b.envoyees + b.deja_envoyees
     if alertes:
         constat = f"{_pluriel(alertes, 'alerte')} dans cette conversation."
@@ -71,16 +94,16 @@ def premier_bilan(b: Bilan) -> str:
         constat = f"Aucune sous ton prix maximum de {r.prix_max:.0f} € pour l'instant."
     else:
         constat = "Aucune n'est une vraie bonne affaire pour l'instant."
-    titre = "La meilleure" if len(meilleures) == 1 else f"Les {len(meilleures)} meilleures"
+    titre = "La meilleure" if len(choix) == 1 else f"Les {len(choix)} meilleures"
     return "\n".join([
         f"🔎 Recherche n° {r.id} : {_pluriel(len(b.candidates))} à ta taille et dans l'état "
-        f"voulu. {constat}", "", f"{titre} :", *(_ligne(a, ev) for a, ev in meilleures)])
+        f"voulu. {constat}", "", f"{titre} :", *(_ligne(a, ev) for a, ev in choix)])
 
 
 def bilan_general(bilans: list[Bilan]) -> str:
     """Réponse à /maintenant : une ligne par recherche."""
     if not bilans:
-        return "Aucune recherche pour l'instant. Envoie /cherche pour en créer une."
+        return f"Aucune recherche pour l'instant. Touche « {NOUVELLE} » pour en créer une."
     if all(b.erreur and not b.lues for b in bilans):
         return alerte_panne(bilans[-1].erreur)
     lignes = ["✅ Vérification terminée :"]

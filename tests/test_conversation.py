@@ -1,3 +1,4 @@
+from bot import claviers
 from bot.collecte import Annonce
 from bot.conversation import Conversation, lire_rapide, lire_tailles
 from bot.db import Base
@@ -47,25 +48,24 @@ def test_decider_avec_prix_max():
     assert decider(annonce(2, 95), [], 80, REGLAGES, {}) is None
 
 
-def test_dialogue_guide(tmp_path):
+def test_dialogue_ecrit(tmp_path):
     conv = Conversation(Base(str(tmp_path / "t.db")))
-    assert "marque" in conv.repondre("/cherche")
-    assert "taille" in conv.repondre("Barbour Beaufort").lower()
-    assert "prix" in conv.repondre("50").lower()
-    assert "état" in conv.repondre("80").lower()
-    assert "pour qui" in conv.repondre("2").lower()
-    fin = conv.repondre("Harold")
-    assert "n° 1" in fin
+    assert "marque" in conv.repondre("/cherche").texte
+    assert "taille" in conv.repondre("Barbour Beaufort").texte.lower()
+    assert "prix" in conv.repondre("50").texte.lower()
+    assert "état" in conv.repondre("80").texte.lower()
+    assert "pour qui" in conv.repondre("2").texte.lower()
+    assert "n° 1" in conv.repondre("Harold").texte
     r = conv.base.recherches()[0]
     assert (r.texte, r.tailles, r.prix_max, r.etat_min) == ("Barbour Beaufort", ["50"], 80, "Très bon état")
-    assert "Barbour Beaufort" in conv.repondre("/liste")
-    assert "supprimée" in conv.repondre("/stop 1")
+    assert conv.demande.id == r.id
+    assert "supprimée" in conv.repondre("/stop 1").texte
     assert conv.base.recherches() == []
 
 
 def test_pause(tmp_path):
     conv = Conversation(Base(str(tmp_path / "t.db")))
-    conv.repondre("/pause")
+    assert claviers.REPRISE in str(conv.repondre(claviers.PAUSE).clavier)
     assert conv.base.lire("pause") == "1"
-    conv.repondre("/reprise")
+    assert claviers.PAUSE in str(conv.repondre(claviers.REPRISE).clavier)
     assert conv.base.lire("pause") == "0"

@@ -53,10 +53,18 @@ def evaluer(annonce: Annonce, comparables: list[Annonce], reglages: dict,
     return Evaluation(annonce, prix_marche, cout, remise, marge, offre, score, raisons)
 
 
-def message_negociation(ev: Evaluation) -> str:
-    return (f"Bonjour, votre {ev.annonce.titre} m'intéresse beaucoup. "
-            f"Accepteriez-vous {ev.offre_conseillee:.0f} € ? "
+def message_negociation(titre: str, offre: float) -> str:
+    """Tient en 256 caractères, la limite du bouton « copier » de Telegram."""
+    titre = titre if len(titre) <= 90 else titre[:89].rstrip() + "…"
+    return (f"Bonjour, votre article « {titre} » m'intéresse beaucoup. "
+            f"Accepteriez-vous {offre:.0f} € ? "
             "Je peux payer tout de suite. Merci et bonne journée !")
+
+
+def offres(prix: float) -> list[int]:
+    """Trois offres possibles, de la plus douce à la plus basse (- 10, 20 et 30 %)."""
+    valeurs = {round(prix * (1 - r)) for r in (0.10, 0.20, 0.30)}
+    return sorted((v for v in valeurs if 0 < v < prix), reverse=True)
 
 
 ORDRE_ETATS = ["Neuf avec étiquette", "Neuf sans étiquette", "Très bon état", "Bon état",
@@ -84,10 +92,22 @@ def correspond(annonce: Annonce, texte: str) -> bool:
     return all(any(f" {f} " in cible for f in _formes(m)) for m in mots)
 
 
+def contient_mot(texte: str, mot: str) -> bool:
+    cible = f" {normaliser(texte)} "
+    return any(f" {f} " in cible for f in _formes(normaliser(mot)))
+
+
 def etat_suffisant(etat: str, etat_min: str) -> bool:
     if not etat_min or etat not in ORDRE_ETATS or etat_min not in ORDRE_ETATS:
         return True
     return ORDRE_ETATS.index(etat) <= ORDRE_ETATS.index(etat_min)
+
+
+def sans_marche(annonce: Annonce, reglages: dict) -> Evaluation:
+    """Évaluation minimale, quand il n'y a pas assez d'annonces pour connaître le marché."""
+    port = reglages.get("frais_port_estimes", 5.0)
+    offre = round(annonce.prix * (1 - reglages.get("remise_offre", 0.15)))
+    return Evaluation(annonce, 0.0, annonce.prix_total + port, 0.0, 0.0, offre, 0.0, [])
 
 
 def decider(annonce: Annonce, comparables: list[Annonce], prix_max: float | None,
@@ -100,10 +120,7 @@ def decider(annonce: Annonce, comparables: list[Annonce], prix_max: float | None
     if prix_max:
         if annonce.prix > prix_max:
             return None
-        if ev is None:
-            port = reglages.get("frais_port_estimes", 5.0)
-            offre = round(annonce.prix * (1 - reglages.get("remise_offre", 0.15)))
-            ev = Evaluation(annonce, 0.0, annonce.prix_total + port, 0.0, 0.0, offre, 0.0, [])
+        ev = ev or sans_marche(annonce, reglages)
         ev.raisons.insert(0, f"sous ton prix max de {prix_max:.0f} €")
         return ev
     return ev if ev and ev.interessante else None
