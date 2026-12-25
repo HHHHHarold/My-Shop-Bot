@@ -1,7 +1,8 @@
 """Base SQLite : historique des annonces (pas de doublons), recherches et réglages."""
 import json
 import sqlite3
-from datetime import datetime, timezone
+from dataclasses import asdict
+from datetime import datetime, timedelta, timezone
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS annonces (
@@ -16,6 +17,7 @@ CREATE TABLE IF NOT EXISTS recherches (
     texte TEXT NOT NULL, profil TEXT, tailles TEXT, prix_max REAL, etat_min TEXT,
     cree_le TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS marche (cle TEXT PRIMARY KEY, annonces TEXT NOT NULL, lu_le TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT);
 """
 # Colonnes ajoutées après la première version : complétées dans les bases existantes.
@@ -47,7 +49,7 @@ class Base:
 
     def enregistrer(self, annonce, recherche, ev=None, envoyee: bool = False, message: str = ""):
         valeurs = {
-            "id": annonce.id, "profil": recherche.profil, "marque": annonce.marque,
+            "id": annonce.id, "marque": annonce.marque,
             "titre": annonce.titre, "taille": annonce.taille, "etat": annonce.etat,
             "prix": annonce.prix, "prix_marche": ev.prix_marche if ev else None,
             "score": ev.score if ev else None, "url": annonce.url, "envoyee": int(envoyee),
@@ -91,9 +93,9 @@ class Base:
     # --- recherches précises créées depuis Telegram
     def ajouter_recherche(self, r) -> int:
         cur = self.cx.execute(
-            "INSERT INTO recherches (texte, profil, tailles, prix_max, etat_min, cree_le, filtres)"
-            " VALUES (?,?,?,?,?,?,?)",
-            (r.texte, r.profil, json.dumps(r.tailles, ensure_ascii=False), r.prix_max,
+            "INSERT INTO recherches (texte, tailles, prix_max, etat_min, cree_le, filtres)"
+            " VALUES (?,?,?,?,?,?)",
+            (r.texte, json.dumps(r.tailles, ensure_ascii=False), r.prix_max,
              r.etat_min, datetime.now(timezone.utc).isoformat(),
              json.dumps(r.filtres, ensure_ascii=False)))
         self.cx.commit()
@@ -101,7 +103,7 @@ class Base:
 
     def recherches(self) -> list:
         from .config import Recherche
-        return [Recherche(texte=x["texte"], profil=x["profil"],
+        return [Recherche(texte=x["texte"],
                           tailles=json.loads(x["tailles"] or "[]"), prix_max=x["prix_max"],
                           etat_min=x["etat_min"] or "", id=x["id"],
                           filtres=json.loads(x["filtres"] or "{}"))
@@ -112,9 +114,9 @@ class Base:
 
     def modifier_recherche(self, r):
         self.cx.execute(
-            "UPDATE recherches SET texte = ?, profil = ?, tailles = ?, prix_max = ?,"
+            "UPDATE recherches SET texte = ?, tailles = ?, prix_max = ?,"
             " etat_min = ?, filtres = ? WHERE id = ?",
-            (r.texte, r.profil, json.dumps(r.tailles, ensure_ascii=False), r.prix_max,
+            (r.texte, json.dumps(r.tailles, ensure_ascii=False), r.prix_max,
              r.etat_min, json.dumps(r.filtres, ensure_ascii=False), r.id))
         self.cx.commit()
 
@@ -122,6 +124,21 @@ class Base:
         cur = self.cx.execute("DELETE FROM recherches WHERE id = ?", (rid,))
         self.cx.commit()
         return cur.rowcount > 0
+
+    # --- annonces qui servent à estimer un prix habituel
+    def marche(self, cle: str, heures: float) -> list | None:
+        """Les annonces gardées pour cette marque et ce type, None si absentes ou trop vieilles."""
+        from .collecte import Annonce
+        limite = (datetime.now(timezone.utc) - timedelta(hours=heures)).isoformat()
+        ligne = self.cx.execute("SELECT annonces FROM marche WHERE cle = ? AND lu_le > ?",
+                                (cle, limite)).fetchone()
+        return [Annonce(**a) for a in json.loads(ligne["annonces"])] if ligne else None
+
+    def garder_marche(self, cle: str, annonces: list):
+        self.cx.execute("INSERT OR REPLACE INTO marche VALUES (?, ?, ?)", (
+            cle, json.dumps([asdict(a) for a in annonces], ensure_ascii=False),
+            datetime.now(timezone.utc).isoformat()))
+        self.cx.commit()
 
     # --- réglages simples (pause)
     def lire(self, cle: str, defaut: str = "") -> str:

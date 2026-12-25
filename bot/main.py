@@ -17,6 +17,7 @@ from .apprentissage import ecartee
 from .collecte import Annonce, ClientVinted, ErreurCollecte, VintedInjoignable, filtrer_tailles
 from .config import Recherche
 from .db import Base
+from .marche import Marche
 from .requete import comprendre
 from .scoring import Evaluation, decider, etat_suffisant, evaluer, normaliser
 from .telegram import envoyer, formater
@@ -63,7 +64,7 @@ def envoyer_alerte(c, base: Base, ev: Evaluation, recherche: Recherche,
 
     envoyee=False : montrée à ta demande, elle pourra encore faire l'objet d'une alerte."""
     a = ev.annonce
-    texte = formater(ev, recherche.profil)
+    texte = formater(ev)
     connue = base.annonce(a.id)
     clavier = claviers.alerte(a.id, favori=bool(connue and connue["avis"] == "oui"))
     if not envoyer(c.telegram_token, c.telegram_chat_id, texte, a.photo, clavier):
@@ -82,15 +83,14 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
     ids_ignores = {x["id"] for x in ignorees}
     articles_ignores = {(x["vendeur"], normaliser(x["titre"])) for x in ignorees if x["vendeur"]}
     vendeurs = set(base.vendeurs_masques())
+    marche = Marche(base, client, r.get("min_comparables", 5))
     for variante in comprendre(recherche.texte).variantes():
-        log.info("Recherche « %s » pour %s", variante.texte, recherche.profil)
+        log.info("Recherche « %s »", variante.texte)
         annonces, erreur = _lire_pages(client, variante.texte,
                                        r.get("annonces_par_recherche", 48), pages)
         bilan.erreur = erreur or bilan.erreur
         bilan.lues += len(annonces)
 
-        # Comparables : même marque et même type d'article, toutes tailles. On ne mélange
-        # pas les types, sinon un t-shirt paraît bradé à côté des cardigans.
         comparables = [a for a in annonces if variante.correspond(a)]
         nouvelles = [a for a in comparables if a.id not in traitees]
         traitees.update(a.id for a in nouvelles)
@@ -105,23 +105,26 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
                  len(annonces), len(comparables), len(candidates))
 
         for a in candidates:
-            bilan.candidates.append((a, evaluer(a, comparables, r, c.etats_bonus)))
+            semblables, reference = marche.comparables(a, variante, comparables)
+            bilan.candidates.append((a, evaluer(a, semblables, r, c.etats_bonus, reference)))
             if not alerter:
                 continue
             if base.deja_envoyee(a.id):
                 bilan.deja_envoyees += 1
                 continue
-            ev = decider(a, comparables, recherche.prix_max, r, c.etats_bonus)
+            ev = decider(a, semblables, recherche.prix_max, r, c.etats_bonus, reference)
             if ev is None:
                 if not essai:
                     base.enregistrer(a, recherche)
                 continue
             if essai:
-                print(formater(ev, recherche.profil), "\n" + "-" * 40)
+                print(formater(ev), "\n" + "-" * 40)
                 continue
             if envoyer_alerte(c, base, ev, recherche):
                 bilan.envoyees += 1
                 bilan.ids_envoyes.add(a.id)
+        if isinstance(marche.erreur, VintedInjoignable):
+            erreur = bilan.erreur = marche.erreur
         if isinstance(erreur, VintedInjoignable):
             break
     return bilan

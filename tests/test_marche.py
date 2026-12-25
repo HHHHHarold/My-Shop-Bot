@@ -1,0 +1,102 @@
+from types import SimpleNamespace
+
+import pytest
+
+from bot import main
+from bot.collecte import Annonce, VintedBloque
+from bot.config import Recherche
+from bot.db import Base
+from bot.main import traiter
+from bot.marche import type_article
+from bot.telegram import formater
+
+MM = "Maison Margiela"
+
+
+def annonce(i, titre, prix, marque=MM):
+    return Annonce(i, titre, marque, "42", "Très bon état", prix, prix + 1, "EUR", "u", "", "v")
+
+
+class Vinted:
+    def __init__(self, resultats):
+        self.resultats, self.demandes = resultats, []
+
+    def rechercher(self, texte, nombre=48, page=1):
+        self.demandes.append(texte)
+        r = self.resultats.get(texte, [])
+        if isinstance(r, Exception):
+            raise r
+        return r if page == 1 else []
+
+
+@pytest.fixture
+def lancer(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "envoyer", lambda *a: True)
+    base = Base(str(tmp_path / "t.db"))
+    c = SimpleNamespace(reglages={}, etats_bonus={}, telegram_token="t", telegram_chat_id="1")
+
+    def _lancer(vinted, texte="Margiela"):
+        b = traiter(c, base, vinted, Recherche(texte))
+        return {a.id: ev for a, ev in b.candidates}, b
+    return _lancer
+
+
+@pytest.mark.parametrize("titre, attendu", [
+    ("Chaussettes Tabi", "chaussettes"), ("Parfum Replica Jazz Club", "parfum"),
+    ("Eau de toilette Replica", "parfum"), ("Sneakers Replica", "baskets"),
+    ("Chaussures bottines Tabi", "bottes"), ("Chaussures Tabi", "chaussures"),
+    ("Sac 5AC", "sac"), ("Porte-cartes cuir", "portefeuille"), ("Veste en jean", "veste"),
+    ("Jean jacket", "veste"), ("Jean droit", "jean"), ("Tee-shirt blanc", "t-shirt"),
+    ("Sweat-shirt gris", "sweat"), ("White shirt", "chemise"), ("Pull en jersey", "pull"),
+    ("Maison Margiela Tabi", None), ("Top état", None),
+])
+def test_type_article(titre, attendu):
+    assert type_article(titre, MM) == attendu
+
+
+def test_la_marque_n_est_pas_un_type():
+    assert type_article("Polo Ralph Lauren chemise", "Polo Ralph Lauren") == "chemise"
+
+
+def test_chaque_article_est_compare_a_ses_semblables(lancer):
+    """Le cas signalé : 142 € affichés pour des chaussettes, un parfum et des chaussures."""
+    melange = [annonce(1, "Chaussettes Tabi", 20), annonce(2, "Parfum Replica", 60),
+               annonce(3, "Bottines Tabi", 300), annonce(4, "Maison Margiela", 50)] + [
+        annonce(i, "Sac 5AC", 400, ) for i in range(5, 12)]
+    vinted = Vinted({
+        "Margiela": melange,
+        "chaussettes Maison Margiela": [annonce(i, "Chaussettes", 35) for i in range(100, 108)]
+        + [annonce(150, "Baskets", 900), annonce(151, "Chaussettes", 1, "MM6")],
+        "parfum Maison Margiela": [annonce(i, "Parfum", 70) for i in range(200, 206)],
+        "bottes Maison Margiela": [annonce(300, "Bottes", 500)],  # trop peu pour conclure
+    })
+    evs, _ = lancer(vinted)
+    assert (evs[1].prix_marche, evs[2].prix_marche) == (35, 70)
+    assert evs[3] is None and evs[4] is None
+    assert "35 €, d'après 8 annonces de chaussettes Maison Margiela" in formater(evs[1])
+    nombre = len(vinted.demandes)
+    lancer(vinted)
+    assert len(vinted.demandes) == nombre + 1  # les prix habituels sont gardés un jour
+
+
+def test_resserre_sur_le_modele(lancer):
+    lues = [annonce(i, "Baskets Replica", 200) for i in range(1, 8)] + [
+        annonce(i, "Baskets Future", 600) for i in range(11, 21)]
+    evs, _ = lancer(Vinted({"Margiela": lues}))
+    assert evs[1].prix_marche == 200 and "« replica »" in evs[1].reference
+    assert evs[11].prix_marche == 600
+
+
+def test_titre_sans_type_dans_une_recherche_precise(lancer):
+    lues = [annonce(i, "Beaufort" if i % 2 else "Veste Beaufort", 100, "Barbour")
+            for i in range(1, 10)]
+    evs, _ = lancer(Vinted({"Barbour Beaufort": lues}), "Barbour Beaufort")
+    assert evs[1].prix_marche == 100
+
+
+def test_blocage_pendant_la_lecture_des_prix(lancer):
+    vinted = Vinted({"Margiela": [annonce(1, "Sac", 9), annonce(2, "Parfum", 9)],
+                     "sac Maison Margiela": VintedBloque("403")})
+    evs, b = lancer(vinted)
+    assert evs == {1: None, 2: None} and isinstance(b.erreur, VintedBloque)
+    assert vinted.demandes == ["Margiela", "sac Maison Margiela"]  # on n'insiste pas

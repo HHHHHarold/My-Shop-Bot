@@ -26,14 +26,17 @@ def ecartee(annonce, recherche, vendeurs: set[str], ignorees: set[tuple[str, str
 
 def mots_a_eviter(titre: str, marque: str, texte: str, maximum: int = 6) -> list[str]:
     """Les mots du titre qui distinguent cette annonce de ce que tu cherches."""
-    requete = comprendre(texte)
-    connus = " ".join([marque, requete.texte])
+    return mots_distinctifs(titre, f"{marque} {comprendre(texte).texte}")[:maximum]
+
+
+def mots_distinctifs(titre: str, connus: str) -> list[str]:
+    """Les mots du titre qui apportent quelque chose, en dehors de ceux déjà connus."""
     mots = []
     for m in normaliser(titre).split():
         if (len(m) > 2 and m not in MOTS_VIDES and m not in mots and not RE_TAILLE.fullmatch(m)
                 and not contient_mot(connus, m)):
             mots.append(m)
-    return mots[:maximum]
+    return mots
 
 
 def plafonds(prix: float) -> list[int]:

@@ -13,9 +13,9 @@ def annonce(i, prix, titre="Veste Beaufort", marque="Barbour", etat="Très bon �
 
 
 def test_lire_rapide():
-    r = lire_rapide("Barbour Beaufort 50 max 80 pour louise", "Harold")
-    assert (r.texte, r.tailles, r.prix_max, r.profil) == ("Barbour Beaufort", ["50"], 80, "Louise")
-    r = lire_rapide("Levi's 503 W32/L34", "Harold")
+    r = lire_rapide("Barbour Beaufort 50 max 80")
+    assert (r.texte, r.tailles, r.prix_max) == ("Barbour Beaufort", ["50"], 80)
+    r = lire_rapide("Levi's 503 W32/L34")
     assert (r.texte, r.tailles, r.prix_max) == ("Levi's 503", ["W32/L34"], None)
 
 
@@ -54,8 +54,7 @@ def test_dialogue_ecrit(tmp_path):
     assert "taille" in conv.repondre("Barbour Beaufort").texte.lower()
     assert "prix" in conv.repondre("50").texte.lower()
     assert "état" in conv.repondre("80").texte.lower()
-    assert "pour qui" in conv.repondre("2").texte.lower()
-    assert "n° 1" in conv.repondre("Harold").texte
+    assert "n° 1" in conv.repondre("2").texte
     r = conv.base.recherches()[0]
     assert (r.texte, r.tailles, r.prix_max, r.etat_min) == ("Barbour Beaufort", ["50"], 80, "Très bon état")
     assert conv.demande.id == r.id

@@ -112,11 +112,11 @@ def alerte(tel):
 def test_nouvelle_recherche_avec_les_boutons(tel):
     tel.ecrire(claviers.NOUVELLE)
     tel.ecrire("Barbour Beaufort")
-    for t in ("M", "L", "M", "S", "Valider : L, S", "80 €", "Très bon état", "Louise"):
+    for t in ("M", "L", "M", "S", "Valider : L, S", "80 €", "Très bon état"):
         tel.toucher(t)
     r = tel.base.recherches()[0]
-    assert (r.texte, r.tailles, r.prix_max, r.etat_min, r.profil) == (
-        "Barbour Beaufort", ["L", "S"], 80, "Très bon état", "Louise")
+    assert (r.texte, r.tailles, r.prix_max, r.etat_min) == (
+        "Barbour Beaufort", ["L", "S"], 80, "Très bon état")
     assert any("Régler" in b["text"] for b in tel.boutons())  # le bilan a suivi
 
 
@@ -321,7 +321,7 @@ def test_ancienne_base_conservee(tmp_path):
         CREATE TABLE recherches (id INTEGER PRIMARY KEY AUTOINCREMENT, texte TEXT NOT NULL,
             profil TEXT, tailles TEXT, prix_max REAL, etat_min TEXT, cree_le TEXT NOT NULL);
         INSERT INTO annonces (id, titre, envoyee, vue_le) VALUES (5, 'x', 1, 'hier');""")
-    cx.execute("INSERT INTO recherches VALUES (3,'Barbour','Harold',?,80,'','hier')",
+    cx.execute("INSERT INTO recherches VALUES (3,'Barbour','Moi',?,80,'','hier')",
                (json.dumps(["M"]),))
     cx.commit()
     cx.close()
