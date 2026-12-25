@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS recherches (
     cree_le TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS marche (cle TEXT PRIMARY KEY, annonces TEXT NOT NULL, lu_le TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vendeurs (id INTEGER PRIMARY KEY, avis INTEGER NOT NULL, note REAL, lu_le TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT);
 """
 # Colonnes ajoutées après la première version : complétées dans les bases existantes.
@@ -138,6 +139,18 @@ class Base:
         self.cx.execute("INSERT OR REPLACE INTO marche VALUES (?, ?, ?)", (
             cle, json.dumps([asdict(a) for a in annonces], ensure_ascii=False),
             datetime.now(timezone.utc).isoformat()))
+        self.cx.commit()
+
+    # --- étoiles des vendeurs (rien d'autre n'est gardé de leur profil)
+    def vendeur(self, vid: int, heures: float) -> tuple[int, float | None] | None:
+        limite = (datetime.now(timezone.utc) - timedelta(hours=heures)).isoformat()
+        ligne = self.cx.execute("SELECT avis, note FROM vendeurs WHERE id = ? AND lu_le > ?",
+                                (vid, limite)).fetchone()
+        return (ligne["avis"], ligne["note"]) if ligne else None
+
+    def garder_vendeur(self, vid: int, avis: int, note: float | None):
+        self.cx.execute("INSERT OR REPLACE INTO vendeurs VALUES (?, ?, ?, ?)",
+                        (vid, avis, note, datetime.now(timezone.utc).isoformat()))
         self.cx.commit()
 
     # --- réglages simples (pause)

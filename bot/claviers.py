@@ -17,11 +17,12 @@ FAVORIS = "⭐ Mes favoris"
 VERIFIER = "⚡ Vérifier maintenant"
 PAUSE = "⏸ Mettre en pause"
 REPRISE = "▶️ Relancer les alertes"
+ARNAQUES = "🛡 Anti-arnaques"
 AIDE = "❓ Aide"
 
 # Bouton du menu -> commande équivalente
 MENU = {NOUVELLE: "/cherche", LISTE: "/liste", FAVORIS: "/favoris", VERIFIER: "/maintenant",
-        PAUSE: "/pause", REPRISE: "/reprise", AIDE: "/aide"}
+        PAUSE: "/pause", REPRISE: "/reprise", ARNAQUES: "/arnaques", AIDE: "/aide"}
 
 
 @dataclass
@@ -57,7 +58,8 @@ def menu(en_pause: bool) -> dict:
     """Menu toujours visible sous la zone de texte."""
     return {"keyboard": [[{"text": NOUVELLE}, {"text": LISTE}],
                          [{"text": FAVORIS}, {"text": VERIFIER}],
-                         [{"text": REPRISE if en_pause else PAUSE}, {"text": AIDE}]],
+                         [{"text": ARNAQUES}, {"text": REPRISE if en_pause else PAUSE}],
+                         [{"text": AIDE}]],
             "resize_keyboard": True, "is_persistent": True}
 
 
