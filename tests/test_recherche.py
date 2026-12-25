@@ -5,7 +5,7 @@ import pytest
 
 from bot import main, serveur
 from bot.bilan import bilan_general, premier_bilan
-from bot.collecte import Annonce, ErreurCollecte
+from bot.collecte import Annonce, ClientVinted, VintedBloque, VintedInjoignable
 from bot.config import Recherche
 from bot.conversation import Conversation, lire_etat
 from bot.db import Base
@@ -26,7 +26,7 @@ class FauxVinted:
     def rechercher(self, texte, nombre=48, page=1):
         self.demandes.append(texte)
         if self.panne:
-            raise ErreurCollecte("403")
+            raise VintedBloque("403")
         return self.resultats.get(texte, []) if page == 1 else []
 
 
@@ -93,7 +93,7 @@ def test_bilan_explique_chaque_absence(bot):
         return premier_bilan(traiter(bot.c, bot.base, FauxVinted(
             {"Universal Works": resultats or []}, panne), r))
 
-    assert "Vinted ne me répond pas" in message(panne=True)
+    assert "Vinted bloque mon serveur" in message(panne=True)
     assert "orthographe" in message([annonce(1, "Pull", 10, marque="Zara")])
     assert "Tailles vues : M" in message([annonce(1, "Pull", 10, taille="M")], tailles=["L"])
     assert "États vus : bon état" in message([annonce(1, "Pull", 10, etat="Bon état")],
@@ -122,7 +122,54 @@ def test_boucle_repond_aux_demandes(bot, monkeypatch):
     demandes.put(serveur.MAINTENANT)
     with pytest.raises(SystemExit):
         serveur.boucle_vinted(bot.c, demandes)
-    assert "ne me répond pas" in messages[0] and "Vinted ne répond pas" in messages[1]
+    assert all("Vinted bloque mon serveur" in m for m in messages)
+
+
+def test_panne_dite_une_fois_puis_retour(bot, monkeypatch):
+    messages = []
+    monkeypatch.setattr(serveur, "dire", lambda c, texte: messages.append(texte))
+    for marque in ("Barbour", "Levi's"):
+        bot.base.ajouter_recherche(Recherche(marque))
+    vinted = FauxVinted(panne=True)
+    v = serveur.Veilleur(bot.c, bot.base, vinted)
+    v.passe_complete()
+    assert vinted.demandes == ["Barbour"]  # refusé : on n'insiste pas avec les suivantes
+    assert len(messages) == 1 and "bloque" in messages[0] and v.attente == 30 * 60
+    v.passe_complete()
+    assert len(messages) == 1 and v.attente == 60 * 60
+    v.passe_complete(demandee=True)
+    assert len(messages) == 2  # /maintenant répond toujours
+    vinted.panne = False
+    v.passe_complete()
+    assert "à nouveau" in messages[-1] and v.attente == 5 * 60
+
+
+@pytest.mark.parametrize("reponses, appels, erreur", [
+    ([(403, {"cf-mitigated": "challenge"})], 1, VintedBloque),
+    ([(200, {}), (429, {})], 2, VintedBloque),
+    ([(200, {}), (403, {}), (200, {}), (403, {})], 4, VintedBloque),
+    ([(200, {}), (403, {}), (200, {}), (200, {})], 4, None),  # cookie expiré, renouvelé
+    ([OSError()] * 3, 3, VintedInjoignable),
+])
+def test_client_s_arrete_vite(reponses, appels, erreur):
+    faits = []
+
+    def get(url, **k):
+        r = reponses[len(faits)]
+        faits.append(url)
+        if isinstance(r, Exception):
+            raise r
+        return SimpleNamespace(status_code=r[0], headers=r[1], url=url, text="",
+                               json=lambda: {"items": []})
+
+    client = ClientVinted(pause_s=0)
+    client.session = SimpleNamespace(get=get)
+    if erreur:
+        with pytest.raises(erreur):
+            client.rechercher("Barbour")
+    else:
+        assert client.rechercher("Barbour") == []
+    assert len(faits) == appels
 
 
 def test_bilan_general_sans_recherche():
