@@ -8,43 +8,81 @@ Usage :
 """
 import argparse
 import logging
+from dataclasses import dataclass, field
 
 from . import config as cfg
-from .collecte import ClientVinted, ErreurCollecte, filtrer_tailles
+from .collecte import Annonce, ClientVinted, ErreurCollecte, filtrer_tailles
+from .config import Recherche
 from .db import Base
-from .scoring import correspond, decider, etat_suffisant
+from .requete import comprendre
+from .scoring import Evaluation, decider, etat_suffisant, evaluer
 from .telegram import envoyer, formater
 
 log = logging.getLogger("bot")
 
 
-def passe(c, base: Base, client: ClientVinted, recherches: list, essai: bool = False) -> int:
-    """Lance chaque recherche une fois et envoie les alertes. Renvoie le nombre envoyé."""
-    r = c.reglages
-    envoyees = 0
-    for recherche in recherches:
-        log.info("Recherche « %s » pour %s", recherche.texte, recherche.profil)
+@dataclass
+class Bilan:
+    """Ce qu'a donné une recherche, étape par étape, pour pouvoir l'expliquer."""
+    recherche: Recherche
+    lues: int = 0
+    correspondent: list[Annonce] = field(default_factory=list)
+    bonne_taille: list[Annonce] = field(default_factory=list)
+    # à la bonne taille et au bon état, avec le prix du marché quand il est connu
+    candidates: list[tuple[Annonce, Evaluation | None]] = field(default_factory=list)
+    envoyees: int = 0
+    deja_envoyees: int = 0
+    erreur: bool = False  # Vinted n'a pas répondu à au moins une requête
+
+
+def _lire_pages(client, texte: str, nombre: int, pages: int) -> tuple[list[Annonce], bool]:
+    """Renvoie les annonces lues (sans doublon) et True si Vinted a fait défaut."""
+    annonces: dict[int, Annonce] = {}
+    for page in range(1, pages + 1):
         try:
-            annonces = client.rechercher(recherche.texte, r.get("annonces_par_recherche", 48))
+            lot = client.rechercher(texte, nombre, page)
         except ErreurCollecte as e:
             log.error("%s : on passe à la suite", e)
-            continue
+            return list(annonces.values()), True
+        nouvelles = [a for a in lot if a.id not in annonces]
+        if not nouvelles:
+            break
+        annonces.update((a.id, a) for a in nouvelles)
+    return list(annonces.values()), False
 
-        # Comparables : annonces qui contiennent tous les mots cherchés, toutes tailles.
-        comparables = [a for a in annonces if correspond(a, recherche.texte)]
-        candidates = [a for a in filtrer_tailles(comparables, recherche.tailles)
-                      if etat_suffisant(a.etat, recherche.etat_min)]
+
+def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bool = False,
+            pages: int = 1) -> Bilan:
+    """Lance une recherche, envoie ses alertes et renvoie son bilan."""
+    r = c.reglages
+    bilan = Bilan(recherche)
+    traitees: set[int] = set()
+    for variante in comprendre(recherche.texte).variantes():
+        log.info("Recherche « %s » pour %s", variante.texte, recherche.profil)
+        annonces, erreur = _lire_pages(client, variante.texte,
+                                       r.get("annonces_par_recherche", 48), pages)
+        bilan.erreur = bilan.erreur or erreur
+        bilan.lues += len(annonces)
+
+        # Comparables : même marque et même type d'article, toutes tailles. On ne mélange
+        # pas les types, sinon un t-shirt paraît bradé à côté des cardigans.
+        comparables = [a for a in annonces if variante.correspond(a)]
+        nouvelles = [a for a in comparables if a.id not in traitees]
+        traitees.update(a.id for a in nouvelles)
+        a_la_taille = filtrer_tailles(nouvelles, recherche.tailles)
+        candidates = [a for a in a_la_taille if etat_suffisant(a.etat, recherche.etat_min)]
+        bilan.correspondent += nouvelles
+        bilan.bonne_taille += a_la_taille
         log.info("%d annonces, %d correspondent, %d à la bonne taille et au bon état",
                  len(annonces), len(comparables), len(candidates))
 
-        vues = ecartees = 0
         for a in candidates:
-            if base.deja_vue(a.id):
-                vues += 1
+            bilan.candidates.append((a, evaluer(a, comparables, r, c.etats_bonus)))
+            if base.deja_envoyee(a.id):
+                bilan.deja_envoyees += 1
                 continue
             ev = decider(a, comparables, recherche.prix_max, r, c.etats_bonus)
             if ev is None:
-                ecartees += 1
                 if not essai:
                     base.enregistrer(a, recherche.profil)
                 continue
@@ -55,15 +93,19 @@ def passe(c, base: Base, client: ClientVinted, recherches: list, essai: bool = F
             ok = envoyer(c.telegram_token, c.telegram_chat_id, texte, a.photo)
             if ok:  # en cas d'échec, l'annonce sera retentée au prochain passage
                 base.enregistrer(a, recherche.profil, ev, envoyee=True)
-                envoyees += 1
-        log.info("Écartées : %d déjà vues, %d trop chères ou pas assez intéressantes",
-                 vues, ecartees)
-
-    log.info("Terminé : %d alerte(s) envoyée(s)", envoyees)
-    return envoyees
+                bilan.envoyees += 1
+    return bilan
 
 
-def lancer(limite: int | None = None, essai: bool = False) -> int:
+def passe(c, base: Base, client: ClientVinted, recherches: list,
+          essai: bool = False) -> list[Bilan]:
+    """Lance chaque recherche une fois, envoie les alertes et renvoie les bilans."""
+    bilans = [traiter(c, base, client, r, essai) for r in recherches]
+    log.info("Terminé : %d alerte(s) envoyée(s)", sum(b.envoyees for b in bilans))
+    return bilans
+
+
+def lancer(limite: int | None = None, essai: bool = False) -> list[Bilan]:
     c = cfg.charger()
     base = Base(c.db_path)
     client = ClientVinted(c.domaine, c.reglages.get("pause_entre_requetes_s", 6))

@@ -138,14 +138,15 @@ class ClientVinted:
             raise ErreurCollecte(f"Vinted injoignable : {e}") from e
         self._initialisee = True
 
-    def rechercher(self, texte: str, nombre: int = 48) -> list[Annonce]:
+    def rechercher(self, texte: str, nombre: int = 48, page: int = 1) -> list[Annonce]:
         self._initialiser()
         # Depuis fin 2026 le catalogue est servi par api.vinted.fr/svc-catalogue
         # (l'ancienne adresse /api/v2/catalog/items renvoie 404).
         api = self.domaine.replace("www.", "api.", 1)
         r = self._get(
             f"https://{api}/svc-catalogue/items",
-            params={"search_text": texte, "order": "newest_first", "per_page": nombre, "page": 1},
+            params={"search_text": texte, "order": "newest_first", "per_page": nombre,
+                    "page": page},
             headers={"Accept": "application/json",
                      "Origin": f"https://{self.domaine}",
                      "Referer": f"https://{self.domaine}/catalog"},

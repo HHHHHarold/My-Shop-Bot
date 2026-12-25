@@ -6,7 +6,8 @@ import html
 import re
 
 from .config import Recherche
-from .scoring import ORDRE_ETATS
+from .requete import comprendre
+from .scoring import ORDRE_ETATS, normaliser
 
 AIDE = (
     "Je cherche pour toi les annonces Vinted qui collent à tes recherches.\n\n"
@@ -25,13 +26,15 @@ QUESTIONS = [
     ("tailles", "Quelle taille ? Par exemple <i>50</i>, <i>M ou L</i>, <i>W32/L34</i>, "
                 "<i>37,5</i>. Réponds <i>toutes</i> si peu importe."),
     ("prix_max", "Prix maximum en euros ? Par exemple <i>80</i>. Réponds <i>aucun</i> pour "
-                 "n'avoir que les vraies bonnes affaires."),
-    ("etat_min", "État minimum ?\n1 · neuf\n2 · très bon état\n3 · bon état\n4 · peu importe"),
+                 "n'être alerté que des vraies bonnes affaires (30 % sous le prix habituel)."),
+    ("etat_min", "État minimum ? Un seul chiffre.\n1 · neuf\n2 · très bon état ou mieux\n"
+                 "3 · bon état ou mieux\n4 · peu importe"),
     ("profil", "C'est pour qui ? Par exemple <i>Harold</i> ou <i>Louise</i>."),
 ]
 
 VIDE = {"toutes", "tout", "aucun", "aucune", "peu importe", "non", "-", "0"}
 ETATS_CHOIX = {"1": "Neuf sans étiquette", "2": "Très bon état", "3": "Bon état", "4": ""}
+MOTS_ETATS = [("peu importe", "4"), ("tous", "4"), ("tres bon", "2"), ("bon", "3"), ("neuf", "1")]
 RE_TAILLE = re.compile(r"^(xxs|xs|s|m|l|xl|xxl|xxxl|\d{2}([.,]5)?|w\d{2}(/l\d{2})?|t\d|\d{2}/\d{2})$",
                        re.IGNORECASE)
 
@@ -49,6 +52,17 @@ def lire_prix(texte: str) -> float | None:
     if texte.strip().lower() in VIDE or not m:
         return None
     return float(m.group().replace(",", "."))
+
+
+def lire_etat(texte: str) -> str | None:
+    """« 2 », « 1 et 2 » ou « très bon état » -> état minimum. None si incompris.
+
+    Avec plusieurs choix, on garde le plus souple : « 1 et 2 » accepte neuf et très bon état."""
+    choix = re.findall(r"\b[1-4]\b", texte)
+    if not choix:
+        propre = normaliser(texte)
+        choix = [c for mot, c in MOTS_ETATS if mot in propre][:1]
+    return ETATS_CHOIX[max(choix)] if choix else None
 
 
 def lire_rapide(texte: str, profil_defaut: str) -> Recherche:
@@ -71,7 +85,7 @@ def lire_rapide(texte: str, profil_defaut: str) -> Recherche:
 
 
 def decrire(r: Recherche) -> str:
-    morceaux = [f"<b>{html.escape(r.texte)}</b>"]
+    morceaux = [f"<b>{html.escape(comprendre(r.texte).texte)}</b>"]
     morceaux.append("taille " + " ou ".join(map(html.escape, r.tailles)) if r.tailles
                     else "toutes tailles")
     morceaux.append(f"max {r.prix_max:.0f} €" if r.prix_max else "bonnes affaires seulement")
@@ -87,8 +101,10 @@ class Conversation:
         self.profil_defaut = profil_defaut
         self.etape: int | None = None
         self.brouillon: dict = {}
+        self.nouvelle: Recherche | None = None  # créée par le dernier message, à lancer
 
     def repondre(self, message: str) -> str:
+        self.nouvelle = None
         texte = message.strip()
         commande, _, reste = texte.partition(" ")
         commande = commande.lower().split("@")[0]  # /cherche@MonBot -> /cherche
@@ -134,7 +150,7 @@ class Conversation:
     def _question_suivante(self, reponse: str) -> str:
         cle = QUESTIONS[self.etape][0]
         if cle == "texte":
-            if not reponse:
+            if not comprendre(reponse).texte:
                 return QUESTIONS[0][1]
             self.brouillon["texte"] = reponse
         elif cle == "tailles":
@@ -142,10 +158,10 @@ class Conversation:
         elif cle == "prix_max":
             self.brouillon["prix_max"] = lire_prix(reponse)
         elif cle == "etat_min":
-            choix = reponse.strip()[:1]
-            if choix not in ETATS_CHOIX:
+            etat = lire_etat(reponse)
+            if etat is None:
                 return "Réponds par 1, 2, 3 ou 4.\n" + QUESTIONS[self.etape][1]
-            self.brouillon["etat_min"] = ETATS_CHOIX[choix]
+            self.brouillon["etat_min"] = etat
         elif cle == "profil":
             self.brouillon["profil"] = reponse.split()[0].capitalize() if reponse else \
                 self.profil_defaut
@@ -157,10 +173,12 @@ class Conversation:
         return self._enregistrer(Recherche(**self.brouillon))
 
     def _enregistrer(self, r: Recherche) -> str:
-        if not r.texte:
+        if not comprendre(r.texte).texte:
             return "Il me faut au moins une marque. Exemple : /cherche Barbour Beaufort 50 max 80"
         if r.etat_min and r.etat_min not in ORDRE_ETATS:
             r.etat_min = ""
         r.id = self.base.ajouter_recherche(r)
+        self.nouvelle = r
         return (f"✅ Recherche n° {r.id} enregistrée :\n{decrire(r)}\n\n"
-                "Je t'enverrai les nouvelles annonces qui correspondent. /liste pour tout voir.")
+                "🔎 Je regarde Vinted tout de suite, réponse dans une minute environ. "
+                "Ensuite je surveille en continu. /liste pour tout voir.")
