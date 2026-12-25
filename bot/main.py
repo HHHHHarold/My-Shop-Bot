@@ -15,6 +15,7 @@ from . import claviers
 from . import config as cfg
 from .apprentissage import ecartee
 from .collecte import Annonce, ClientVinted, ErreurCollecte, VintedInjoignable, filtrer_tailles
+from .confiance import Confiance
 from .config import Recherche
 from .db import Base
 from .marche import Marche
@@ -35,10 +36,16 @@ class Bilan:
     # à la bonne taille et au bon état, avec le prix du marché quand il est connu
     candidates: list[tuple[Annonce, Evaluation | None]] = field(default_factory=list)
     ecartees: int = 0  # ignorées par toi, ou contraires à ce que tu as dit en ignorant
+    suspectes: int = 0  # arnaques possibles
     envoyees: int = 0
     ids_envoyes: set[int] = field(default_factory=set)
     deja_envoyees: int = 0
     erreur: ErreurCollecte | None = None  # dernière requête restée sans réponse
+
+    def retirer(self, ids: set[int]):
+        """Retire des candidates les annonces jugées suspectes."""
+        self.candidates = [x for x in self.candidates if x[0].id not in ids]
+        self.suspectes += len(ids)
 
 
 def _lire_pages(client, texte: str, nombre: int, pages: int
@@ -83,6 +90,8 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
     ids_ignores = {x["id"] for x in ignorees}
     articles_ignores = {(x["vendeur"], normaliser(x["titre"])) for x in ignorees if x["vendeur"]}
     vendeurs = set(base.vendeurs_masques())
+    confiance = Confiance(base, client)
+    suspectes: set[int] = set()
     marche = Marche(base, client, r.get("min_comparables", 5))
     for variante in comprendre(recherche.texte).variantes():
         log.info("Recherche « %s »", variante.texte)
@@ -106,7 +115,11 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
 
         for a in candidates:
             semblables, reference = marche.comparables(a, variante, comparables)
-            bilan.candidates.append((a, evaluer(a, semblables, r, c.etats_bonus, reference)))
+            ev = evaluer(a, semblables, r, c.etats_bonus, reference)
+            bilan.candidates.append((a, ev))
+            if confiance.deja_suspecte(a, ev):
+                suspectes.add(a.id)
+                continue
             if not alerter:
                 continue
             if base.deja_envoyee(a.id):
@@ -114,6 +127,14 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
                 continue
             ev = decider(a, semblables, recherche.prix_max, r, c.etats_bonus, reference)
             if ev is None:
+                if not essai:
+                    base.enregistrer(a, recherche)
+                continue
+            verdict = confiance.verifier(a, ev)
+            if verdict.reporte:
+                continue
+            if verdict.suspecte:
+                suspectes.add(a.id)
                 if not essai:
                     base.enregistrer(a, recherche)
                 continue
@@ -127,6 +148,7 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
             erreur = bilan.erreur = marche.erreur
         if isinstance(erreur, VintedInjoignable):
             break
+    bilan.retirer(suspectes)
     return bilan
 
 

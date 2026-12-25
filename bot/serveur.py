@@ -13,13 +13,13 @@ import re
 import subprocess
 import threading
 import time
-from itertools import zip_longest
 
 from . import claviers
 from . import config as cfg
 from .bilan import alerte_panne, autre_taille, bilan_general, meilleures, premier_bilan, suite
 from .claviers import Reponse
 from .collecte import ClientVinted, VintedInjoignable
+from .confiance import Confiance
 from .conversation import (MAINTENANT, MISE_A_JOUR, AutreTaille, Conversation, VoirAnnonces,
                            resume)
 from .db import Base
@@ -102,11 +102,31 @@ class Veilleur:
                 self.base.ecrire("panne_vinted", "0")
                 dire(self.c, "🟢 Vinted répond à nouveau, je reprends la surveillance.")
 
+    def fiables(self, b, nombre: int, depart: int = 0, confiance: Confiance | None = None,
+                sauf=frozenset()) -> list:
+        """Les meilleures annonces dont le vendeur est vérifié ; retire du bilan les suspectes."""
+        confiance = confiance or Confiance(self.base, self.client)
+        choix, suspectes = [], set()
+        for a, ev in meilleures(b, None)[depart:]:
+            if len(choix) == nombre:
+                break
+            if a.id in sauf:
+                continue
+            ev = ev or sans_marche(a, self.c.reglages)
+            verdict = confiance.verifier(a, ev)
+            if verdict.reporte:
+                break
+            if verdict.suspecte:
+                suspectes.add(a.id)
+            else:
+                choix.append((a, ev))
+        b.retirer(suspectes)
+        return choix
+
     def montrer(self, recherche, choix: list) -> int:
         """Envoie ces annonces avec leurs boutons, même déjà envoyées. Renvoie leur nombre."""
         montrees = 0
         for a, ev in choix:
-            ev = ev or sans_marche(a, self.c.reglages)
             hors_budget = recherche.prix_max and a.prix > recherche.prix_max
             if hors_budget:
                 ev.raisons = [f"au-dessus de ton maximum de {recherche.prix_max:.0f} €"]
@@ -119,26 +139,28 @@ class Veilleur:
     def montrer_meilleures(self, bilans: list) -> int:
         """Les annonces les plus intéressantes, en alternant les recherches, sans répéter
         celles que la vérification vient d'envoyer."""
-        files = [[(b.recherche, x) for x in meilleures(b, None) if x[0].id not in b.ids_envoyes]
-                 for b in bilans]
-        choix, vues = [], set().union(*(b.ids_envoyes for b in bilans))
-        for rang in zip_longest(*files):
-            for r, x in filter(None, rang):
-                if x[0].id not in vues:
-                    vues.add(x[0].id)
-                    choix.append((r, x))
-        return sum(self.montrer(r, [x]) for r, x in choix[:ANNONCES_MONTREES])
+        vues = set().union(*(b.ids_envoyes for b in bilans))
+        confiance, montrees, files = Confiance(self.base, self.client), 0, list(bilans)
+        while files and montrees < ANNONCES_MONTREES:
+            b = files.pop(0)
+            choix = self.fiables(b, 1, confiance=confiance, sauf=vues)
+            if choix:
+                vues.add(choix[0][0].id)
+                montrees += self.montrer(b.recherche, choix)
+                files.append(b)
+        return montrees
 
     def voir_annonces(self, demande: VoirAnnonces):
         try:
             r, debut = demande.recherche, demande.depart
             bilan = traiter(self.c, self.base, self.client, r, pages=PAGES_PREMIERE_FOIS,
                             alerter=False)
-            fin = debut + ANNONCES_PAR_LOT
-            montrees = self.montrer(r, meilleures(bilan, None)[debut:fin])
+            choix = self.fiables(bilan, ANNONCES_PAR_LOT, debut)
+            fin = debut + len(choix)
+            montrees = self.montrer(r, choix)
             suivantes = [claviers.bouton("👀 Voir les suivantes", f"r:annonces:{r.id}:{fin}")]
             dire(self.c, suite(bilan, debut, montrees), claviers.lignes(
-                suivantes if len(bilan.candidates) > fin else [],
+                suivantes if choix and len(bilan.candidates) > fin else [],
                 [claviers.bouton("⚙️ Régler cette recherche", f"r:voir:{r.id}")]))
             self._noter(bilan.erreur, deja_dit=True)
         except Exception:
@@ -169,6 +191,7 @@ class Veilleur:
         """Lance une recherche tout juste créée et raconte le résultat."""
         try:
             bilan = traiter(self.c, self.base, self.client, recherche, pages=PAGES_PREMIERE_FOIS)
+            self.fiables(bilan, ANNONCES_MONTREES)  # vérifie celles que le message va citer
             dire(self.c, premier_bilan(bilan),
                  claviers.regler(recherche.id, annonces=bool(bilan.candidates)))
             self._noter(bilan.erreur, deja_dit=True)
@@ -184,7 +207,7 @@ class Veilleur:
             r = demande.recherche
             bilan = traiter(self.c, self.base, self.client, r, pages=PAGES_PREMIERE_FOIS,
                             alerter=False)
-            montrees = self.montrer(r, meilleures(bilan, ANNONCES_MONTREES))
+            montrees = self.montrer(r, self.fiables(bilan, ANNONCES_MONTREES))
             dire(self.c, autre_taille(bilan, montrees), claviers.lignes([claviers.bouton(
                 "🔔 Surveiller aussi cette taille",
                 f"a:suivre:{demande.annonce_id}:{r.tailles[0]}")]))

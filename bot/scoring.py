@@ -5,7 +5,7 @@ par marche.py. Les annonces vendues et la note du vendeur viendront dans une ét
 """
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from statistics import median
 
 from .collecte import Annonce
@@ -22,6 +22,8 @@ class Evaluation:
     score: float
     raisons: list[str]
     reference: str = ""    # à quoi le prix a été comparé, en clair
+    vendeur: str = ""      # étoiles et nombre d'avis, en clair
+    prudence: list[str] = field(default_factory=list)
 
     @property
     def interessante(self) -> bool:

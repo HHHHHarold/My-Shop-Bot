@@ -32,6 +32,10 @@ def formater(ev: Evaluation) -> str:
         lignes.append(f"📊 Prix habituel ≈ {ev.prix_marche:.0f} €{source}")
     else:
         lignes.append("📊 Prix habituel : pas assez d'annonces semblables pour le dire")
+    if ev.vendeur:
+        lignes.append(f"👤 Vendeur : {e(ev.vendeur)}")
+    if ev.prudence:
+        lignes.append(f"⚠️ Prudence : {e(', '.join(ev.prudence))}")
     if ev.raisons:
         lignes.append(f"👉 {e(', '.join(ev.raisons))}")
     return "\n".join(lignes)

@@ -44,6 +44,16 @@ AIDE = (
     "Je n'achète rien et n'écris à personne : c'est toujours toi qui décides."
 )
 
+ARNAQUES_ACTIF = (
+    "🛡 Anti-arnaques : <b>activé</b>\n\n"
+    "Je ne te montre pas :\n"
+    "• les vendeurs sans aucun avis\n"
+    "• les vendeurs à moins de 4 étoiles\n"
+    "• les prix dérisoires chez un vendeur peu connu\n\n"
+    "Je ne sais pas reconnaître une photo faite par une IA : regarde toujours les photos, "
+    "et paie uniquement sur Vinted."
+)
+
 QUESTIONS = {
     "texte": "🔎 Que cherches-tu ? Écris la marque et le modèle, par exemple "
              "<i>Barbour Beaufort</i>.",
@@ -201,6 +211,8 @@ class Conversation:
         if commande == "/reprise":
             self.base.ecrire("pause", "0")
             return self._dire("▶️ C'est reparti, je surveille.")
+        if commande == "/arnaques":
+            return self._arnaques()
         if commande == "/maintenant":
             self.demande = MAINTENANT
             return self._dire("🔎 Je regarde Vinted, réponse dans une à deux minutes.")
@@ -211,6 +223,14 @@ class Conversation:
         if self.mise_a_jour:
             boutons.append([bouton("🔄 Mettre à jour le bot", "m:maj")])
         return Reponse(AIDE, lignes(*boutons))
+
+    def _arnaques(self, remplace: bool = False) -> Reponse:
+        if self.base.lire("anti_arnaques", "1") == "1":
+            return Reponse(ARNAQUES_ACTIF, lignes([bouton("Désactiver", "m:arnaques_non")]),
+                           remplace)
+        return Reponse("🛡 Anti-arnaques : <b>désactivé</b>\n\nJe te montre toutes les annonces, "
+                       "sans regarder qui vend.",
+                       lignes([bouton("✅ Activer", "m:arnaques_oui")]), remplace)
 
     def _proposer(self, texte: str) -> Reponse:
         """Texte libre : sans doute une recherche, mais on demande avant."""
@@ -242,6 +262,9 @@ class Conversation:
         if reste == "liste":
             self._fermer()
             return replace(self._liste(), remplace=True)
+        if reste in ("arnaques_oui", "arnaques_non"):
+            self.base.ecrire("anti_arnaques", "1" if reste == "arnaques_oui" else "0")
+            return self._arnaques(remplace=True)
         if reste == "maj" and self.mise_a_jour:
             self.demande = MISE_A_JOUR
             return Reponse("🔄 Je me mets à jour et je reviens dans une petite minute.",
@@ -344,7 +367,7 @@ class Conversation:
         r.id = self.base.ajouter_recherche(r)
         self.demande = r
         return Reponse(f"✅ C'est noté (recherche n° {r.id}) :\n{decrire(r)}\n\n"
-                       "🔎 Je regarde Vinted, réponse dans une minute environ. "
+                       "🔎 Je regarde Vinted, réponse dans une à deux minutes. "
                        "Ensuite je surveille en continu.", remplace=remplace)
 
     # --- mes recherches

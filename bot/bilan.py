@@ -60,6 +60,11 @@ def alerte_panne(erreur) -> str:
             "Je réessaie de temps en temps et je te préviens quand ça remarche.")
 
 
+def _suspectes(b: Bilan) -> str:
+    return (f"🛡 {_pluriel(b.suspectes)} {'écartées' if b.suspectes > 1 else 'écartée'}, "
+            "arnaque possible" if b.suspectes else "")
+
+
 def premier_bilan(b: Bilan) -> str:
     """Réponse envoyée juste après la création d'une recherche."""
     r = b.recherche
@@ -78,6 +83,9 @@ def premier_bilan(b: Bilan) -> str:
                 f"{html.escape(' ou '.join(r.tailles))}. Tailles vues : "
                 f"{_liste(a.taille for a in b.correspondent)}.\n"
                 "Je te préviens dès qu'il y en a une.")
+    if not b.candidates and b.suspectes:
+        return (f"🤷 Recherche n° {r.id} : rien de fiable pour l'instant.\n{_suspectes(b)}.\n"
+                "Je te préviens dès qu'il y en a une bonne.")
     if not b.candidates and b.ecartees:
         return (f"🤷 Recherche n° {r.id} : je n'ai trouvé que des annonces que tu as ignorées ou "
                 "qui ressemblent à ce que tu ne veux plus voir.\n"
@@ -99,7 +107,8 @@ def premier_bilan(b: Bilan) -> str:
     titre = "La meilleure" if len(choix) == 1 else f"Les {len(choix)} meilleures"
     return "\n".join([
         f"🔎 Recherche n° {r.id} : {_pluriel(len(b.candidates))} à ta taille et dans l'état "
-        f"voulu. {constat}", "", f"{titre} :", *(_ligne(a, ev) for a, ev in choix)])
+        f"voulu. {constat}", "", f"{titre} :", *(_ligne(a, ev) for a, ev in choix),
+        *(["", _suspectes(b)] if b.suspectes else [])])
 
 
 def bilan_general(bilans: list[Bilan], montrees: int = 0) -> str:
@@ -121,6 +130,8 @@ def bilan_general(bilans: list[Bilan], montrees: int = 0) -> str:
         else:
             etat = "rien à ta taille et dans l'état voulu pour l'instant"
         ligne = f"\n\n{decrire(b.recherche)}\n→ {etat}"
+        if b.suspectes:
+            ligne += f"\n{_suspectes(b)}"
         if len(texte) + len(ligne) > 3500:  # Telegram refuse au-delà de 4096 caractères
             return f"{texte}\n\n… et {len(bilans) - i} autres"
         texte += ligne
@@ -131,10 +142,11 @@ def suite(b: Bilan, depart: int, montrees: int) -> str:
     """Conclusion affichée après « Voir les annonces »."""
     if b.erreur and not b.lues:
         return f"⚠️ {_raison(b.erreur)} Réessaie un peu plus tard."
+    suspectes = f"\n{_suspectes(b)}" if b.suspectes else ""
     if not montrees:
         return ("C'est tout, il n'y en a pas d'autre pour l'instant." if depart else
-                "🤷 Rien à ta taille et dans l'état voulu pour l'instant. "
-                "Je te préviens dès qu'il y en a une.")
+                "🤷 Rien à te montrer pour l'instant. "
+                "Je te préviens dès qu'il y en a une.") + suspectes
     reste = len(b.candidates) - depart - montrees
     return f"👆 {decrire(b.recherche)}\n" + (
-        f"Il y en a encore {reste}." if reste > 0 else "C'est tout pour l'instant.")
+        f"Il y en a encore {reste}." if reste > 0 else "C'est tout pour l'instant.") + suspectes

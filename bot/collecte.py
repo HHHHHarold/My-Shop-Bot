@@ -37,6 +37,7 @@ class Annonce:
     url: str
     photo: str
     vendeur: str
+    vendeur_id: int = 0
 
 
 def _montant(valeur) -> float:
@@ -92,6 +93,7 @@ def convertir(item: dict, domaine: str) -> Annonce:
         url=url,
         photo=photo,
         vendeur=(item.get("user") or {}).get("login", ""),
+        vendeur_id=int((item.get("user") or {}).get("id") or 0),
     )
 
 
@@ -104,6 +106,7 @@ class ClientVinted:
         self.session = requests.Session(impersonate="chrome")
         self._derniere = 0.0
         self._initialisee = False
+        self._vendeurs_apres = 0.0  # profils refusés : ne pas redemander avant cette heure
 
     def _attendre(self):
         reste = self.pause_s - (time.monotonic() - self._derniere)
@@ -170,6 +173,26 @@ class ClientVinted:
         items = [i for i in items if i.get("id") and not i.get("promoted")
                  and i.get("content_source") != "search_promoted_items"]
         return [convertir(i, self.domaine) for i in items]
+
+    def vendeur(self, vendeur_id: int) -> dict:
+        """Profil public d'un vendeur. Un refus ici ne dit rien du catalogue : il est signalé
+        comme une simple erreur, et on laisse les profils tranquilles pendant une heure."""
+        if time.monotonic() < self._vendeurs_apres:
+            raise ErreurCollecte("profils refusés récemment")
+        try:
+            r = self._get(f"https://{self.domaine}/api/v2/users/{vendeur_id}",
+                          headers={"Accept": "application/json",
+                                   "Referer": f"https://{self.domaine}/"})
+            donnees = r.json()
+        except VintedInjoignable as e:
+            self._vendeurs_apres = time.monotonic() + 3600
+            raise ErreurCollecte(str(e)) from e
+        except ValueError as e:
+            raise ErreurCollecte("Profil Vinted illisible") from e
+        profil = donnees.get("user", donnees) if isinstance(donnees, dict) else None
+        if not isinstance(profil, dict):
+            raise ErreurCollecte("Profil Vinted illisible")
+        return profil
 
 
 def _jetons(taille: str) -> set[str]:

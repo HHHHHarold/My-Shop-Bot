@@ -98,6 +98,10 @@ Une annonce n'est signalée que si tous les mots cherchés sont dans sa marque o
 
 Le type de vêtement est reconnu même avec une faute ou au pluriel. Si tu en donnes plusieurs (`t-shirt cardigan Universal Works`), le bot cherche l'un **ou** l'autre.
 
+### Anti-arnaques
+
+Activé par défaut, réglable avec « 🛡 Anti-arnaques ». Le bot écarte les vendeurs sans avis, ceux à moins de 4 étoiles, et les prix sous le quart du prix habituel chez un vendeur de moins de 10 avis. Il affiche les étoiles sous chaque annonce et signale les vendeurs peu connus. Ce sont des règles simples, sans IA : elles ne reconnaissent pas une photo générée.
+
 ## Réglages
 
 Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tailles ou les seuils. Une annonce est signalée si elle est au moins 30 % sous le prix du marché estimé, ou si la marge de revente estimée atteint 30 €.
@@ -108,6 +112,7 @@ Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tai
 |---|---|
 | `bot/collecte.py` | lecture du catalogue public Vinted, pauses entre requêtes |
 | `bot/marche.py` | choisit les annonces comparables : même marque, même type d'article, même modèle si possible |
+| `bot/confiance.py` | anti-arnaques : étoiles du vendeur, prix trop bas |
 | `bot/scoring.py` | prix comparé à la médiane des annonces comparables, marge, offre conseillée |
 | `bot/telegram.py` | envoi des messages, texte d'une alerte |
 | `bot/db.py` | base `vinted.db` : annonces vues, favoris, recherches, pause |
