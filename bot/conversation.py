@@ -46,12 +46,14 @@ AIDE = (
 
 ARNAQUES_ACTIF = (
     "🛡 Anti-arnaques : <b>activé</b>\n\n"
-    "Je ne te montre pas :\n"
-    "• les vendeurs sans aucun avis\n"
-    "• les vendeurs à moins de 4 étoiles\n"
-    "• les prix dérisoires chez un vendeur peu connu\n\n"
-    "Je ne sais pas reconnaître une photo faite par une IA : regarde toujours les photos, "
-    "et paie uniquement sur Vinted."
+    "J'additionne des indices. Un seul indice léger : je te montre l'annonce avec un "
+    "avertissement. Plusieurs, ou un indice grave : je l'écarte.\n\n"
+    "<b>Graves</b> : contact ou paiement hors de Vinted, contrefaçon annoncée, vendeur très "
+    "mal noté.\n"
+    "<b>Moyens</b> : aucun avis, moins de 4 étoiles, photos qui ne sont pas celles de "
+    "l'article, même article en ligne plusieurs fois.\n"
+    "<b>Légers</b> : une seule photo, description presque vide, main propre uniquement.\n\n"
+    "Un prix bas ne compte jamais contre une annonce."
 )
 
 QUESTIONS = {
@@ -226,11 +228,20 @@ class Conversation:
 
     def _arnaques(self, remplace: bool = False) -> Reponse:
         if self.base.lire("anti_arnaques", "1") == "1":
-            return Reponse(ARNAQUES_ACTIF, lignes([bouton("Désactiver", "m:arnaques_non")]),
-                           remplace)
+            return Reponse(ARNAQUES_ACTIF, lignes(
+                [bouton("👀 Voir les dernières écartées", "m:ecartees")],
+                [bouton("Désactiver", "m:arnaques_non")]), remplace)
         return Reponse("🛡 Anti-arnaques : <b>désactivé</b>\n\nJe te montre toutes les annonces, "
                        "sans regarder qui vend.",
                        lignes([bouton("✅ Activer", "m:arnaques_oui")]), remplace)
+
+    def _ecartees(self) -> Reponse:
+        ecartees = self.base.ecartees()
+        if not ecartees:
+            return self._dire("🛡 Je n'ai rien écarté pour l'instant.")
+        return self._dire("🛡 Les dernières annonces écartées, et pourquoi :\n\n" + "\n\n".join(
+            f"{_lien(e)} · {e['prix']:.0f} €\n→ {html.escape(', '.join(e['raisons']))}"
+            for e in ecartees))
 
     def _proposer(self, texte: str) -> Reponse:
         """Texte libre : sans doute une recherche, mais on demande avant."""
@@ -262,6 +273,8 @@ class Conversation:
         if reste == "liste":
             self._fermer()
             return replace(self._liste(), remplace=True)
+        if reste == "ecartees":
+            return self._ecartees()
         if reste in ("arnaques_oui", "arnaques_non"):
             self.base.ecrire("anti_arnaques", "1" if reste == "arnaques_oui" else "0")
             return self._arnaques(remplace=True)

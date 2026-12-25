@@ -1,22 +1,48 @@
-"""Anti-arnaques : juge une annonce d'après son vendeur et son prix, avec des règles simples.
+"""Anti-arnaques : additionne des indices simples, sans IA.
 
-Les étoiles demandent une requête par vendeur. On ne la fait que pour les annonces sur le
-point d'être montrées, et la réponse est gardée quelques jours.
+Chaque indice vaut 1 à 3 points. À partir de 3, l'annonce est écartée ; en dessous, elle est
+montrée avec ce qui doit rendre prudent. Un prix bas n'est jamais un indice : c'est
+justement ce que l'on cherche.
+
+Pour ménager Vinted, le profil du vendeur n'est lu que pour les annonces sur le point d'être
+montrées, et la page de l'annonce seulement s'il reste un doute.
 """
+import json
 import logging
-from dataclasses import dataclass, field
+import re
+from collections import Counter
+from dataclasses import dataclass
 
 from .collecte import ErreurCollecte
-from .scoring import Evaluation
+from .scoring import Evaluation, normaliser
 
 log = logging.getLogger(__name__)
 
-FRAICHEUR_H = 72        # un profil est relu au plus tous les trois jours
-NOTE_MIN = 4.0          # étoiles, sur 5
-AVIS_PEU_CONNU = 5
-AVIS_PRIX_BAS = 10      # en dessous, un prix dérisoire suffit à écarter
-PART_DERISOIRE = 0.25   # moins du quart du prix habituel
-PART_ETONNANTE = 0.35
+SEUIL = 3               # points à partir desquels une annonce est écartée
+FRAICHEUR_H = 72        # profils et pages sont relus au plus tous les trois jours
+AVIS_CONNU = 5          # à partir de là, la page de l'annonce n'est lue que s'il y a un doute
+AVIS_POUR_NOTER = 3     # une note sur un ou deux avis ne veut rien dire
+COPIES = 3              # même article en ligne au moins trois fois
+DESCRIPTION_COURTE = 15
+
+Indice = tuple[int, str]  # points, raison affichée
+
+HORS_VINTED = """hors vinted|hors plateforme|hors application|en dehors de vinted|outside vinted|
+    outside of vinted|whatsapp|whats app|watsapp|telegram|paypal|western union|virement|mandat cash|
+    paysafecard|recharge pcs|coupon pcs|revolut|contactez moi par mail|contacter par mail"""
+CONTREFACON = """contrefacon|contrefacons|copie conforme|super copie|qualite miroir|mirror quality|
+    dupe|imitation parfaite|counterfeit"""
+FAUX_AVOUE = "non authentique|pas authentique|pas un original|pas un vrai|not authentic"
+PHOTOS_D_AILLEURS = """image generee|images generees|photo generee|photos generees|generee par ia|
+    generees par ia|ai generated|photo non contractuelle|photos non contractuelles|
+    photo d illustration|photos d illustration|photo du site|photos du site|photo internet|
+    photos internet|photo prise sur internet|photos prises sur internet|stock photo"""
+MAIN_PROPRE = """main propre uniquement|uniquement en main propre|main propre seulement|
+    seulement en main propre|que en main propre"""
+NEGATIONS = {"pas", "non", "no", "not", "aucun", "aucune", "jamais", "sans", "ni", "ne", "n"}
+REFUS = {"refuse", "refuses", "interdit", "exclu", "evite", "evitez"}
+RE_TELEPHONE = re.compile(r"(?<!\d)(?:0|\+33 ?|0033 ?)[67](?:[ .-]?\d{2}){4}(?!\d)")
+RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", re.IGNORECASE)
 
 
 @dataclass
@@ -26,15 +52,21 @@ class Vendeur:
 
 
 @dataclass
+class Page:
+    """Ce que la page d'une annonce apprend ; None quand on n'a pas su le lire."""
+    photos: int | None = None
+    description: str | None = None
+
+
+@dataclass
 class Verdict:
     suspecte: bool = False
-    reporte: bool = False   # trop de vendeurs à lire d'un coup : au prochain passage
-    profil: str = ""        # ligne affichée sous l'annonce
-    prudence: list[str] = field(default_factory=list)
+    reporte: bool = False   # trop de lectures d'un coup : au prochain passage
 
 
+# --- lecture des réponses de Vinted
 def lire_profil(donnees: dict) -> Vendeur | None:
-    """Traduit la réponse de Vinted ; la note y va de 0 à 1."""
+    """La note y va de 0 à 1."""
     avis = donnees.get("feedback_count")
     if avis is None:
         detail = [donnees.get(f"{x}_feedback_count") for x in ("positive", "neutral", "negative")]
@@ -47,62 +79,184 @@ def lire_profil(donnees: dict) -> Vendeur | None:
     return Vendeur(int(avis), note if avis else None)
 
 
-def juger(vendeur: Vendeur, prix: float, prix_marche: float = 0) -> Verdict:
-    part = prix / prix_marche if prix_marche else 1
-    if (vendeur.avis == 0 or (vendeur.note is not None and vendeur.note < NOTE_MIN)
-            or (part < PART_DERISOIRE and vendeur.avis < AVIS_PRIX_BAS)):
-        return Verdict(suspecte=True)
-    note = f"⭐ {vendeur.note:.1f} · ".replace(".", ",") if vendeur.note is not None else ""
-    v = Verdict(profil=f"{note}{vendeur.avis} avis")
-    if vendeur.avis < AVIS_PEU_CONNU:
-        v.prudence.append("vendeur encore peu connu")
-    if part < PART_ETONNANTE:
-        v.prudence.append("prix étonnamment bas, regarde bien les photos")
-    return v
+def _donnees_de_page(html: str) -> str:
+    """Les données de la page sont réparties dans des self.__next_f.push([1,"…"])."""
+    morceaux = []
+    for m in re.finditer(r'self\.__next_f\.push\(\[1,\s*(?=")', html):
+        try:
+            morceaux.append(json.JSONDecoder().raw_decode(html, m.end())[0])
+        except ValueError:
+            continue
+    return "".join(morceaux)
+
+
+def lire_page(html: str) -> Page:
+    page, lecteur = Page(), json.JSONDecoder()
+    for brut in re.findall(r'<script[^>]*application/ld\+json[^>]*>(.*?)</script>', html, re.S):
+        try:
+            blocs = json.loads(brut)
+        except ValueError:
+            continue
+        for bloc in blocs if isinstance(blocs, list) else [blocs]:
+            if isinstance(bloc, dict) and isinstance(bloc.get("description"), str) \
+                    and bloc.get("@type") == "Product":
+                page.description = bloc["description"]
+    donnees = _donnees_de_page(html)
+    for m in re.finditer(r'"photos":\s*(?=\[)', donnees):
+        try:
+            photos, fin = lecteur.raw_decode(donnees, m.end())
+        except ValueError:
+            continue
+        # Seulement la galerie de l'annonce, pas les articles similaires.
+        if '"gallery"' in donnees[max(0, m.start() - 60):m.start()] + donnees[fin:fin + 60]:
+            page.photos = len(photos) or None
+            break
+    return page
+
+
+# --- indices
+def _mentionne(texte: str, expressions: str, negations: bool = True) -> bool:
+    """« paiement hors Vinted » compte, « pas de paiement hors Vinted » non."""
+    motifs = "|".join(re.escape(x.strip()) for x in expressions.split("|"))
+    for m in re.finditer(rf"\b(?:{motifs})\b", texte):
+        avant, apres = texte[:m.start()].split()[-4:], texte[m.end():].split()[:2]
+        if not negations or not ((NEGATIONS | REFUS) & set(avant) or REFUS & set(apres)):
+            return True
+    return False
+
+
+def indices_texte(texte: str) -> list[Indice]:
+    propre, indices = normaliser(texte), []
+    if (_mentionne(propre, HORS_VINTED) or RE_TELEPHONE.search(texte) or RE_EMAIL.search(texte)):
+        indices.append((3, "demande un contact ou un paiement hors de Vinted"))
+    if _mentionne(propre, CONTREFACON) or _mentionne(propre, FAUX_AVOUE, negations=False):
+        indices.append((3, "contrefaçon annoncée"))
+    if _mentionne(propre, PHOTOS_D_AILLEURS):
+        indices.append((2, "photos qui ne montrent pas le vrai article"))
+    if _mentionne(propre, MAIN_PROPRE):
+        indices.append((1, "remise en main propre uniquement"))
+    return indices
+
+
+def indices_vendeur(v: Vendeur) -> list[Indice]:
+    if v.avis == 0:
+        return [(2, "vendeur sans aucun avis")]
+    if v.avis >= AVIS_POUR_NOTER and v.note is not None:
+        if v.note < 3:
+            return [(3, "vendeur très mal noté")]
+        if v.note < 4:
+            return [(2, "vendeur mal noté")]
+    return []
+
+
+def indices_page(p: Page) -> list[Indice]:
+    indices = indices_texte(p.description or "")
+    if p.photos == 1:
+        indices.append((1, "une seule photo"))
+    if p.description is not None and len(p.description.strip()) < DESCRIPTION_COURTE:
+        indices.append((1, "description presque vide"))
+    return indices
+
+
+def _points(indices: list[Indice]) -> int:
+    return sum(p for p, _ in dict.fromkeys(indices))
 
 
 class Confiance:
-    """Lit et garde les étoiles des vendeurs, dans la limite d'un budget de requêtes."""
+    """Juge les annonces, dans la limite d'un budget de requêtes."""
 
-    def __init__(self, base, client, budget: int = 10):
+    def __init__(self, base, client, budget: int = 12):
         self.base, self.client, self.budget = base, client, budget
         self.active = base.lire("anti_arnaques", "1") == "1"
-        self.en_panne = False
+        self.profils_en_panne = self.pages_en_panne = False
+        self.copies: Counter = Counter()
+        self._vues: set[int] = set()
 
-    def deja_suspecte(self, annonce, ev: Evaluation | None) -> bool:
+    def observer(self, annonces: list):
+        """Compte les articles qu'un même vendeur a mis plusieurs fois en ligne."""
+        for a in annonces:
+            if a.vendeur_id and a.id not in self._vues:
+                self._vues.add(a.id)
+                self.copies[a.vendeur_id, normaliser(a.titre)] += 1
+
+    def _indices(self, annonce, vendeur: Vendeur | None, page: list[Indice]) -> list[Indice]:
+        indices = indices_texte(annonce.titre) + page
+        if vendeur:
+            indices += indices_vendeur(vendeur)
+            if (vendeur.avis < AVIS_CONNU and
+                    self.copies[annonce.vendeur_id, normaliser(annonce.titre)] >= COPIES):
+                indices.append((2, "même article en ligne plusieurs fois"))
+        return list(dict.fromkeys(indices))
+
+    def _connu(self, annonce) -> tuple[Vendeur | None, list[Indice] | None]:
+        """Ce que l'on a déjà lu : le vendeur, et les indices de la page."""
+        v = self.base.vendeur(annonce.vendeur_id, FRAICHEUR_H) if annonce.vendeur_id else None
+        return Vendeur(*v) if v else None, self.base.page(annonce.id, FRAICHEUR_H)
+
+    def deja_suspecte(self, annonce) -> bool:
         """D'après ce que l'on sait déjà, sans rien demander à Vinted."""
-        if not self.active or not annonce.vendeur_id:
+        if not self.active:
             return False
-        connu = self.base.vendeur(annonce.vendeur_id, FRAICHEUR_H)
-        return connu is not None and juger(Vendeur(*connu), annonce.prix,
-                                           ev.prix_marche if ev else 0).suspecte
+        vendeur, page = self._connu(annonce)
+        return self._conclure(annonce, self._indices(annonce, vendeur, page or []))
 
     def verifier(self, annonce, ev: Evaluation) -> Verdict:
-        """Juge l'annonce et note le résultat sur son évaluation."""
+        """Juge l'annonce et note sur son évaluation ce qu'il faut afficher."""
         if not self.active:
             return Verdict()
-        vendeur = None
-        if annonce.vendeur_id:
-            connu = self.base.vendeur(annonce.vendeur_id, FRAICHEUR_H)
-            if connu is None and not self.en_panne:
-                if self.budget <= 0:
-                    return Verdict(reporte=True)
-                self.budget -= 1
-                vendeur = self._demander(annonce.vendeur_id)
-            elif connu is not None:
-                vendeur = Vendeur(*connu)
-        verdict = juger(vendeur, annonce.prix, ev.prix_marche) if vendeur else \
-            Verdict(profil="non vérifié", prudence=["je n'ai pas pu lire ses étoiles"])
-        ev.vendeur, ev.prudence = verdict.profil, verdict.prudence
-        return verdict
+        vendeur, page = self._connu(annonce)
+        indices = self._indices(annonce, vendeur, page or [])
+        if vendeur is None and annonce.vendeur_id and not self.profils_en_panne \
+                and _points(indices) < SEUIL:
+            if self.budget <= 0:
+                return Verdict(reporte=True)
+            vendeur = self._lire_vendeur(annonce.vendeur_id)
+            indices = self._indices(annonce, vendeur, page or [])
+        doute = vendeur is not None and (vendeur.avis < AVIS_CONNU or bool(indices))
+        if doute and page is None and not self.pages_en_panne and _points(indices) < SEUIL:
+            if self.budget <= 0:
+                return Verdict(reporte=True)
+            indices = self._indices(annonce, vendeur, self._lire_page(annonce))
 
-    def _demander(self, vendeur_id: int) -> Vendeur | None:
+        if self._conclure(annonce, indices):
+            return Verdict(suspecte=True)
+        if vendeur is None:
+            ev.vendeur = "non vérifié, je n'ai pas pu lire ses étoiles"
+        elif vendeur.note is None:
+            ev.vendeur = f"{vendeur.avis} avis" if vendeur.avis else "aucun avis"
+        else:
+            ev.vendeur = f"⭐ {vendeur.note:.1f} · {vendeur.avis} avis".replace(".", ",")
+        ev.prudence = [raison for _, raison in indices]
+        return Verdict()
+
+    def _conclure(self, annonce, indices: list[Indice]) -> bool:
+        if _points(indices) < SEUIL:
+            return False
+        self.base.noter_ecartee(annonce, [raison for _, raison in indices])
+        return True
+
+    def _lire_vendeur(self, vendeur_id: int) -> Vendeur | None:
+        self.budget -= 1
         try:
             vendeur = lire_profil(self.client.vendeur(vendeur_id))
         except ErreurCollecte as e:
             log.warning("Vendeur non vérifié : %s", e)
-            self.en_panne = True
+            self.profils_en_panne = True
             return None
         if vendeur:
             self.base.garder_vendeur(vendeur_id, vendeur.avis, vendeur.note)
         return vendeur
+
+    def _lire_page(self, annonce) -> list[Indice]:
+        self.budget -= 1
+        try:
+            page = lire_page(self.client.page(annonce.url))
+        except ErreurCollecte as e:
+            log.warning("Page d'annonce non lue : %s", e)
+            self.pages_en_panne = True
+            return []
+        log.info("Page %s : %s photo(s), description %s", annonce.id, page.photos,
+                 "non lue" if page.description is None else f"de {len(page.description)} lettres")
+        indices = indices_page(page)
+        self.base.garder_page(annonce.id, indices)
+        return indices

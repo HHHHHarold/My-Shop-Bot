@@ -106,6 +106,7 @@ class Veilleur:
                 sauf=frozenset()) -> list:
         """Les meilleures annonces dont le vendeur est vérifié ; retire du bilan les suspectes."""
         confiance = confiance or Confiance(self.base, self.client)
+        confiance.observer(b.correspondent)
         choix, suspectes = [], set()
         for a, ev in meilleures(b, None)[depart:]:
             if len(choix) == nombre:

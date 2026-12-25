@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS recherches (
 );
 CREATE TABLE IF NOT EXISTS marche (cle TEXT PRIMARY KEY, annonces TEXT NOT NULL, lu_le TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vendeurs (id INTEGER PRIMARY KEY, avis INTEGER NOT NULL, note REAL, lu_le TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS pages (id INTEGER PRIMARY KEY, indices TEXT NOT NULL, lu_le TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT);
 """
 # Colonnes ajoutées après la première version : complétées dans les bases existantes.
@@ -152,6 +153,30 @@ class Base:
         self.cx.execute("INSERT OR REPLACE INTO vendeurs VALUES (?, ?, ?, ?)",
                         (vid, avis, note, datetime.now(timezone.utc).isoformat()))
         self.cx.commit()
+
+    # --- indices relevés sur la page d'une annonce, et dernières annonces écartées
+    def page(self, aid: int, heures: float) -> list[tuple[int, str]] | None:
+        limite = (datetime.now(timezone.utc) - timedelta(hours=heures)).isoformat()
+        ligne = self.cx.execute("SELECT indices FROM pages WHERE id = ? AND lu_le > ?",
+                                (aid, limite)).fetchone()
+        return [tuple(i) for i in json.loads(ligne["indices"])] if ligne else None
+
+    def garder_page(self, aid: int, indices: list):
+        self.cx.execute("INSERT OR REPLACE INTO pages VALUES (?, ?, ?)", (
+            aid, json.dumps(indices, ensure_ascii=False), datetime.now(timezone.utc).isoformat()))
+        self.cx.commit()
+
+    def ecartees(self) -> list[dict]:
+        return json.loads(self.lire("dernieres_ecartees", "[]"))
+
+    def noter_ecartee(self, annonce, raisons: list[str], maximum: int = 8):
+        avant = self.ecartees()
+        if any(e["id"] == annonce.id and e["raisons"] == raisons for e in avant):
+            return
+        nouvelle = {"id": annonce.id, "titre": annonce.titre, "url": annonce.url,
+                    "prix": annonce.prix, "raisons": raisons}
+        suite = [nouvelle] + [e for e in avant if e["id"] != annonce.id]
+        self.ecrire("dernieres_ecartees", json.dumps(suite[:maximum], ensure_ascii=False))
 
     # --- réglages simples (pause)
     def lire(self, cle: str, defaut: str = "") -> str:
