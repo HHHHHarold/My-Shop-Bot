@@ -5,6 +5,7 @@ Usage :
     python -m bot.main --limite 1       # seulement la première recherche
     python -m bot.main --essai          # affiche les alertes sans rien envoyer
     python -m bot.main --test           # envoie un message de test sur Telegram
+    python -m bot.main --verifier       # Vinted accepte-t-il cet ordinateur ?
 """
 import argparse
 import logging
@@ -129,8 +130,19 @@ def main():
     p.add_argument("--limite", type=int, help="nombre de recherches à lancer")
     p.add_argument("--essai", action="store_true", help="affiche sans envoyer ni enregistrer")
     p.add_argument("--test", action="store_true", help="envoie un message de test sur Telegram")
+    p.add_argument("--verifier", action="store_true",
+                   help="vérifie que Vinted accepte cet ordinateur, sans rien envoyer")
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if args.verifier:
+        try:
+            annonces = ClientVinted().rechercher("Barbour")
+        except ErreurCollecte as e:
+            raise SystemExit(f"Non : {e}")
+        if not annonces:
+            raise SystemExit("Non : Vinted répond, mais sans aucune annonce")
+        print(f"Oui : {len(annonces)} annonces lues.")
+        return
     if args.test:
         c = cfg.charger()
         ok = envoyer(c.telegram_token, c.telegram_chat_id,

@@ -62,6 +62,16 @@ C'est la version normale : le bot répond tout de suite sur Telegram et vérifie
    ```
 3. Tu reçois « Bot Vinted démarré » sur Telegram. Pour mettre le bot à jour plus tard, relance la même ligne.
 
+## Sur un Mac
+
+Vinted bloque parfois les serveurs. Le bot peut alors tourner sur un Mac, avec sa connexion internet, tant que le Mac est allumé :
+
+```
+curl -fsSL https://raw.githubusercontent.com/HHHHHarold/My-Shop-Bot/main/deploy/installer-mac.sh | bash -s -- ADRESSE_DU_SERVEUR
+```
+
+La ligne vérifie d'abord que Vinted accepte le Mac, puis arrête le bot du serveur et reprend ses recherches (un seul bot à la fois par jeton Telegram). Pour le relancer plus tard : double-clic sur `lancer.command` dans le dossier `my-shop-bot`. Pour revenir au serveur : ferme le bot du Mac, puis relance l'installation du serveur.
+
 ### Parler au bot sur Telegram
 
 | Message | Effet |
