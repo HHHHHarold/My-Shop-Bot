@@ -13,7 +13,6 @@ RACINE = Path(__file__).resolve().parent.parent
 class Recherche:
     """Une recherche précise : « Barbour Beaufort », taille 50, 80 € max."""
     texte: str
-    profil: str = "Harold"
     tailles: list[str] = field(default_factory=list)
     prix_max: float | None = None
     etat_min: str = ""
@@ -38,11 +37,10 @@ def charger(chemin: str | Path = RACINE / "config.yaml") -> Config:
         brut = yaml.safe_load(f)
 
     recherches = []
-    for profil, contenu in (brut.get("profils") or {}).items():
+    for contenu in (brut.get("profils") or {}).values():
         for r in contenu.get("recherches") or []:
             recherches.append(Recherche(
                 texte=r["texte"],
-                profil=profil,
                 tailles=[str(t) for t in r.get("tailles") or []],
                 prix_max=r.get("prix_max"),
                 etat_min=r.get("etat_min", ""),

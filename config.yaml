@@ -20,7 +20,7 @@ etats_bonus:                     # bonus de score selon l'état indiqué par le 
 # Les recherches se créent maintenant sur Telegram avec /cherche.
 # On peut aussi en écrire ici, par exemple :
 # profils:
-#   Harold:
+#   Vestes:
 #     recherches:
 #       - { texte: "Barbour Beaufort", tailles: ["50"], prix_max: 80, etat_min: "Très bon état" }
 profils: {}

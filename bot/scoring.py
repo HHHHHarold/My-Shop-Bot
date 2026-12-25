@@ -1,8 +1,7 @@
 """Score simple : prix de l'annonce comparé au prix médian des annonces comparables.
 
-Première version : les comparables sont les autres annonces de la même recherche
-(même marque, même type d'article). Les annonces vendues et la note du vendeur
-viendront dans une étape suivante.
+Les comparables (même marque, même type d'article, si possible même modèle) sont choisis
+par marche.py. Les annonces vendues et la note du vendeur viendront dans une étape suivante.
 """
 import re
 import unicodedata
@@ -22,6 +21,7 @@ class Evaluation:
     offre_conseillee: float
     score: float
     raisons: list[str]
+    reference: str = ""    # à quoi le prix a été comparé, en clair
 
     @property
     def interessante(self) -> bool:
@@ -29,7 +29,7 @@ class Evaluation:
 
 
 def evaluer(annonce: Annonce, comparables: list[Annonce], reglages: dict,
-            etats_bonus: dict) -> Evaluation | None:
+            etats_bonus: dict, reference: str = "") -> Evaluation | None:
     """Renvoie None quand il n'y a pas assez de comparables pour juger."""
     autres = [c.prix for c in comparables if c.id != annonce.id and c.prix > 0]
     if len(autres) < reglages.get("min_comparables", 5) or annonce.prix <= 0:
@@ -50,7 +50,8 @@ def evaluer(annonce: Annonce, comparables: list[Annonce], reglages: dict,
     if marge >= reglages.get("seuil_marge_revente", 30.0):
         raisons.append(f"revente possible, marge ≈ {marge:.0f} €")
 
-    return Evaluation(annonce, prix_marche, cout, remise, marge, offre, score, raisons)
+    return Evaluation(annonce, prix_marche, cout, remise, marge, offre, score, raisons,
+                      f"{len(autres)} annonces de {reference}" if reference else "")
 
 
 def message_negociation(titre: str, offre: float) -> str:
@@ -111,12 +112,12 @@ def sans_marche(annonce: Annonce, reglages: dict) -> Evaluation:
 
 
 def decider(annonce: Annonce, comparables: list[Annonce], prix_max: float | None,
-            reglages: dict, etats_bonus: dict) -> Evaluation | None:
+            reglages: dict, etats_bonus: dict, reference: str = "") -> Evaluation | None:
     """Renvoie l'évaluation si l'annonce mérite une alerte, sinon None.
 
     Avec un prix maximum : toute annonce sous ce prix est signalée.
     Sans prix maximum : seulement les vraies bonnes affaires (remise ou marge)."""
-    ev = evaluer(annonce, comparables, reglages, etats_bonus)
+    ev = evaluer(annonce, comparables, reglages, etats_bonus, reference)
     if prix_max:
         if annonce.prix > prix_max:
             return None

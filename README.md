@@ -88,7 +88,7 @@ Sous chaque annonce :
 | 💬 Moins cher | trois offres (- 10, 20 et 30 %), avec le message à copier |
 | 📏 Autre taille | cherche la même chose dans une autre taille, et propose de la surveiller |
 
-On peut aussi écrire directement `Barbour Beaufort 50 max 80 pour Louise`, ou utiliser `/cherche`, `/liste`, `/favoris`, `/maintenant`, `/pause`, `/reprise`.
+On peut aussi écrire directement `Barbour Beaufort 50 max 80`, ou utiliser `/cherche`, `/liste`, `/favoris`, `/maintenant`, `/pause`, `/reprise`.
 
 « ⚡ Vérifier maintenant » montre les 3 annonces les plus intéressantes du moment, même déjà envoyées. « 👀 Voir les annonces », dans chaque recherche, montre toutes celles à ta taille. Les alertes automatiques, elles, ne concernent que les nouveautés.
 
@@ -107,7 +107,8 @@ Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tai
 | Fichier | Rôle |
 |---|---|
 | `bot/collecte.py` | lecture du catalogue public Vinted, pauses entre requêtes |
-| `bot/scoring.py` | prix comparé à la médiane des annonces de la même marque, marge, offre conseillée |
+| `bot/marche.py` | choisit les annonces comparables : même marque, même type d'article, même modèle si possible |
+| `bot/scoring.py` | prix comparé à la médiane des annonces comparables, marge, offre conseillée |
 | `bot/telegram.py` | envoi des messages, texte d'une alerte |
 | `bot/db.py` | base `vinted.db` : annonces vues, favoris, recherches, pause |
 | `bot/conversation.py` | dialogue Telegram : messages et boutons |

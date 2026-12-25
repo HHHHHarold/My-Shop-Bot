@@ -64,7 +64,7 @@ def test_lire_etat():
 
 def test_la_recherche_de_la_capture_donne_des_annonces(bot):
     conv = Conversation(bot.base)
-    for m in ("/cherche", DEMANDE, "L", "Aucun", "1 eg 2", "Harold"):
+    for m in ("/cherche", DEMANDE, "L", "Aucun", "1 eg 2"):
         fin = conv.repondre(m).texte
     assert "t-shirt ou cardigan Universal Works" in fin and "très bon état minimum" in fin
     vinted = FauxVinted({

@@ -17,18 +17,21 @@ from .scoring import Evaluation
 log = logging.getLogger(__name__)
 
 
-def formater(ev: Evaluation, profil: str) -> str:
+def formater(ev: Evaluation) -> str:
     a = ev.annonce
     e = html.escape
     lignes = [
         f'<a href="{e(a.url)}"><b>{e(a.titre)}</b></a>',
         " · ".join(x for x in (e(a.marque), f"taille {e(a.taille)}" if a.taille else "",
-                               e(a.etat).lower(), f"pour {e(profil)}") if x),
+                               e(a.etat).lower()) if x),
         "",
         f"💶 <b>{a.prix:.0f} €</b> (≈ {ev.cout_total:.0f} € avec protection et port)",
     ]
     if ev.prix_marche:
-        lignes.append(f"📊 Prix habituel ≈ {ev.prix_marche:.0f} €")
+        source = f", d'après {e(ev.reference)}" if ev.reference else ""
+        lignes.append(f"📊 Prix habituel ≈ {ev.prix_marche:.0f} €{source}")
+    else:
+        lignes.append("📊 Prix habituel : pas assez d'annonces semblables pour le dire")
     if ev.raisons:
         lignes.append(f"👉 {e(', '.join(ev.raisons))}")
     return "\n".join(lignes)

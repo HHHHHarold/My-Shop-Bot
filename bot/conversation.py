@@ -51,7 +51,6 @@ QUESTIONS = {
     "prix_max": "💶 Quel prix maximum ? Touche un prix ou écris le tien.\n"
                 "« Bonnes affaires » : seulement 30 % sous le prix habituel, ou une belle revente.",
     "etat_min": "✨ Quel état au minimum ?",
-    "profil": "👤 C'est pour qui ? Touche un nom ou écris-en un autre.",
 }
 
 VIDE = {"toutes", "tout", "aucun", "aucune", "peu importe", "non", "-", "0"}
@@ -87,13 +86,8 @@ def lire_etat(texte: str) -> str | None:
     return ETATS_CHOIX[max(choix)] if choix else None
 
 
-def lire_rapide(texte: str, profil_defaut: str) -> Recherche:
-    """« Barbour Beaufort 50 max 80 pour Louise » -> Recherche."""
-    profil = profil_defaut
-    m = re.search(r"\bpour\s+(\S+)", texte, re.IGNORECASE)
-    if m:
-        profil = m.group(1).capitalize()
-        texte = texte[:m.start()] + texte[m.end():]
+def lire_rapide(texte: str) -> Recherche:
+    """« Barbour Beaufort 50 max 80 » -> Recherche."""
     prix = None
     m = re.search(r"\b(?:max|maxi|maximum)\s*(\d+(?:[.,]\d+)?)\s*€?", texte, re.IGNORECASE)
     if m:
@@ -103,7 +97,7 @@ def lire_rapide(texte: str, profil_defaut: str) -> Recherche:
     tailles = []
     while len(mots) > 1 and RE_TAILLE.match(mots[-1]):
         tailles.insert(0, mots.pop().replace(",", ".").upper())
-    return Recherche(texte=" ".join(mots), profil=profil, tailles=tailles, prix_max=prix)
+    return Recherche(texte=" ".join(mots), tailles=tailles, prix_max=prix)
 
 
 def decrire(r: Recherche) -> str:
@@ -113,7 +107,6 @@ def decrire(r: Recherche) -> str:
     morceaux.append(f"max {r.prix_max:.0f} €" if r.prix_max else "bonnes affaires seulement")
     if r.etat_min:
         morceaux.append(f"{html.escape(r.etat_min).lower()} minimum")
-    morceaux.append(f"pour {html.escape(r.profil)}")
     return " · ".join(morceaux)
 
 
@@ -136,9 +129,8 @@ def _lien(a) -> str:
 class Conversation:
     """Reçoit un message ou un appui sur un bouton, renvoie ce qu'il faut afficher."""
 
-    def __init__(self, base, profil_defaut: str = "Harold", mise_a_jour: bool = False):
+    def __init__(self, base, mise_a_jour: bool = False):
         self.base = base
-        self.profil_defaut = profil_defaut
         self.mise_a_jour = mise_a_jour  # le lanceur sait-il installer une nouvelle version ?
         self.demande = None             # travail à confier au fil Vinted après la réponse
         self._dialogue = int(time.time()) % 100_000  # distingue les anciens boutons des actuels
@@ -189,7 +181,7 @@ class Conversation:
             return self._dire("C'est annulé.")
         if commande == "/cherche":
             if reste.strip():
-                return self._creer(lire_rapide(reste, self.profil_defaut))
+                return self._creer(lire_rapide(reste))
             self._ouvrir("texte")
             return self._question()
         if commande == "/liste":
@@ -222,7 +214,7 @@ class Conversation:
 
     def _proposer(self, texte: str) -> Reponse:
         """Texte libre : sans doute une recherche, mais on demande avant."""
-        r = lire_rapide(texte, self.profil_defaut)
+        r = lire_rapide(texte)
         propre = comprendre(r.texte).texte
         if not propre:
             return self._aide()
@@ -276,15 +268,8 @@ class Conversation:
             rangees = claviers.par_rangees(
                 [self._choix("Neuf", "1"), self._choix("Très bon état", "2"),
                  self._choix("Bon état", "3"), self._choix("Peu importe", "4")], 2)
-        elif self.cle == "profil":
-            rangees = claviers.par_rangees(
-                [self._choix(p, str(i)) for i, p in enumerate(self._profils())], 3)
         rangees.append([self._choix("✖️ Annuler", "annuler")])
         return Reponse(QUESTIONS[self.cle], lignes(*rangees), remplace)
-
-    def _profils(self) -> list[str]:
-        connus = [self.profil_defaut, "Louise", *(r.profil for r in self.base.recherches())]
-        return list(dict.fromkeys(p for p in connus if p))[:9]
 
     def _reponse_bouton(self, valeur: str) -> Reponse:
         if valeur == "annuler":
@@ -309,8 +294,7 @@ class Conversation:
             return self._question(remplace=True)
         lu = {"tailles": lambda: self.brouillon.get("tailles", []) if valeur == "ok" else [],
               "prix_max": lambda: lire_prix(valeur),
-              "etat_min": lambda: ETATS_CHOIX[valeur],
-              "profil": lambda: self._profils()[int(valeur)]}[self.cle]()
+              "etat_min": lambda: ETATS_CHOIX[valeur]}[self.cle]()
         return self._suite(lu, remplace=True)
 
     def _reponse_ecrite(self, texte: str) -> Reponse:
@@ -327,10 +311,8 @@ class Conversation:
             if prix is None and texte.lower() not in VIDE:
                 return self._question()
             return self._suite(prix)
-        if self.cle == "etat_min":
-            etat = lire_etat(texte)
-            return self._question() if etat is None else self._suite(etat)
-        return self._suite(texte.split()[0].capitalize())
+        etat = lire_etat(texte)
+        return self._question() if etat is None else self._suite(etat)
 
     def _suite(self, valeur, remplace: bool = False) -> Reponse:
         """Range la réponse, puis pose la question suivante ou termine."""
@@ -504,7 +486,7 @@ class Conversation:
         if not requete.types and normaliser(requete.reste) == normaliser(a["marque"] or ""):
             types = comprendre(a["titre"]).types
             texte = " ".join([*types[:1], texte])
-        return Recherche(texte, a["profil"], [taille], r.prix_max if r else None,
+        return Recherche(texte, [taille], r.prix_max if r else None,
                          r.etat_min if r else "", a["recherche_id"], r.filtres if r else {})
 
     def _lancer_taille(self, a, taille: str, remplace: bool = False) -> Reponse:
@@ -517,7 +499,7 @@ class Conversation:
     def _suivre(self, a, taille: str) -> Reponse:
         r = self._pour_taille(a, taille)
         r.id, r.filtres = None, dict(r.filtres)
-        if any((x.texte, x.tailles, x.profil) == (r.texte, r.tailles, r.profil)
+        if any((x.texte, x.tailles) == (r.texte, r.tailles)
                for x in self.base.recherches()):
             return Reponse(bulle="Je surveille déjà cette taille.")
         r.id = self.base.ajouter_recherche(r)
