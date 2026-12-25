@@ -42,6 +42,9 @@ ATTENTE_PANNE_MAX = 4 * 3600
 
 def version() -> str:
     """Identifiant court du code installé, pour vérifier qu'une mise à jour est passée."""
+    fichier = cfg.RACINE / "VERSION"  # écrit par l'installateur Mac, qui n'utilise pas git
+    if fichier.exists():
+        return fichier.read_text().strip()
     try:
         return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=cfg.RACINE,
                               capture_output=True, text=True, timeout=5).stdout.strip()
