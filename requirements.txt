@@ -4,3 +4,4 @@ PyYAML>=6.0
 pytest>=8.0
 requests>=2.31
 truststore>=0.9
+pillow>=10.0

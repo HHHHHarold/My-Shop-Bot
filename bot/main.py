@@ -20,7 +20,8 @@ from .config import Recherche
 from .db import Base
 from .marche import Marche
 from .requete import comprendre
-from .scoring import Evaluation, decider, etat_suffisant, evaluer, normaliser
+from .montage import montage
+from .scoring import Evaluation, a_signaler, etat_suffisant, evaluer, normaliser
 from .telegram import envoyer, formater
 
 log = logging.getLogger("bot")
@@ -65,16 +66,17 @@ def _lire_pages(client, texte: str, nombre: int, pages: int
     return list(annonces.values()), None
 
 
-def envoyer_alerte(c, base: Base, ev: Evaluation, recherche: Recherche,
+def envoyer_alerte(c, base: Base, client, ev: Evaluation, recherche: Recherche,
                    envoyee: bool = True) -> bool:
     """Envoie une annonce avec ses boutons. En cas d'échec, elle sera retentée plus tard.
 
     envoyee=False : montrée à ta demande, elle pourra encore faire l'objet d'une alerte."""
     a = ev.annonce
-    texte = formater(ev)
+    texte = formater(ev, recherche.prix_max)
     connue = base.annonce(a.id)
     clavier = claviers.alerte(a.id, favori=bool(connue and connue["avis"] == "oui"))
-    if not envoyer(c.telegram_token, c.telegram_chat_id, texte, a.photo, clavier):
+    if not envoyer(c.telegram_token, c.telegram_chat_id, texte,
+                   montage(client, ev.photos) or a.photo, clavier):
         return False
     base.enregistrer(a, recherche, ev, envoyee=envoyee, message=texte)
     return True
@@ -92,7 +94,7 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
     vendeurs = set(base.vendeurs_masques())
     confiance = Confiance(base, client)
     suspectes: set[int] = set()
-    marche = Marche(base, client, r.get("min_comparables", 5))
+    marche = Marche(base, client)
     for variante in comprendre(recherche.texte).variantes():
         log.info("Recherche « %s »", variante.texte)
         annonces, erreur = _lire_pages(client, variante.texte,
@@ -126,8 +128,7 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
             if base.deja_envoyee(a.id):
                 bilan.deja_envoyees += 1
                 continue
-            ev = decider(a, semblables, recherche.prix_max, r, c.etats_bonus, reference)
-            if ev is None:
+            if not a_signaler(ev, recherche.prix_max):
                 if not essai:
                     base.enregistrer(a, recherche)
                 continue
@@ -142,7 +143,7 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
             if essai:
                 print(formater(ev), "\n" + "-" * 40)
                 continue
-            if envoyer_alerte(c, base, ev, recherche):
+            if envoyer_alerte(c, base, client, ev, recherche):
                 bilan.envoyees += 1
                 bilan.ids_envoyes.add(a.id)
         if isinstance(marche.erreur, VintedInjoignable):
@@ -198,7 +199,7 @@ def main():
     if args.test:
         c = cfg.charger()
         ok = envoyer(c.telegram_token, c.telegram_chat_id,
-                     "✅ Test du bot Vinted : la liaison Telegram fonctionne.")
+                     "Test du bot Vinted : la liaison Telegram fonctionne.")
         log.info("Message de test %s", "envoyé" if ok else "NON envoyé")
         raise SystemExit(0 if ok else 1)
     lancer(args.limite, args.essai)

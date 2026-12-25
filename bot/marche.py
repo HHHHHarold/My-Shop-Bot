@@ -2,15 +2,20 @@
 
 Une paire de chaussettes Margiela se compare à des chaussettes Margiela, pas à des sacs. Le
 bot reconnaît le type d'article dans le titre, puis demande au besoin à Vinted d'autres
-annonces de la même marque et du même type. Dans le doute, il ne donne pas de prix habituel.
+annonces de la même marque et du même type.
+
+Un groupe d'annonces ne donne un prix habituel que s'il est fiable (voir fiabiliser). Dans le
+doute, il n'y a pas de prix habituel, donc pas d'alerte.
 """
 import logging
+import re
 from collections import Counter
+from statistics import median, quantiles
 
 from .apprentissage import mots_distinctifs
 from .collecte import ErreurCollecte
 from .requete import TYPES
-from .scoring import contient_mot, normaliser
+from .scoring import ORDRE_ETATS, contient_mot, normaliser
 
 log = logging.getLogger(__name__)
 
@@ -61,8 +66,14 @@ SANS_INTERET = set("noir noire black blanc blanche white bleu bleue blue navy ma
                    "longue longues courte courtes long sleeve logo".split())
 
 BUDGET = 6           # requêtes de prix par recherche et par passage, pour ménager Vinted
-ASSEZ = 12           # au-delà, les annonces déjà lues suffisent
+ASSEZ = 25           # au-delà, les annonces déjà lues suffisent
 FRAICHEUR_H = 24     # un prix habituel est redemandé au plus une fois par jour
+MIN_TYPE = 8         # annonces nécessaires pour tout un type d'article
+MIN_MODELE = 5       # et pour un modèle précis
+PAR_VENDEUR = 2      # un vendeur ne fait pas le marché à lui seul
+ABERRANT = 3         # on écarte les prix 3 fois au-dessus ou au-dessous du prix médian
+DISPERSION_MAX = 2.5  # au-delà, le groupe mélange des articles trop différents
+RE_ENFANT = re.compile(r"\b(ans|mois|years|months)\b", re.IGNORECASE)
 
 
 def _mots_des_types() -> dict[str, str]:
@@ -104,6 +115,48 @@ def type_article(titre: str, marque: str = "") -> str | None:
     return nom
 
 
+def _classe(etat: str) -> int:
+    """0 : neuf, 1 : porté en bon ou très bon état, 2 : usé."""
+    if etat not in ORDRE_ETATS:
+        return 1
+    return (0, 0, 1, 1, 2)[ORDRE_ETATS.index(etat)]
+
+
+def dispersion(annonces: list) -> float:
+    """Écart entre le quart le moins cher et le quart le plus cher."""
+    bas, _, haut = quantiles([a.prix for a in annonces], n=4, method="inclusive")
+    return haut / bas
+
+
+def fiabiliser(annonce, groupe: list, minimum: int) -> list:
+    """Ne garde que des annonces vraiment comparables, ou rien si le résultat n'est pas sûr."""
+    enfant = bool(RE_ENFANT.search(annonce.taille))
+    par_vendeur: Counter = Counter()
+    gardees = []
+    for a in groupe:
+        if a.id == annonce.id or a.prix <= 0 or bool(RE_ENFANT.search(a.taille)) != enfant:
+            continue
+        if a.vendeur_id:
+            par_vendeur[a.vendeur_id] += 1
+            if par_vendeur[a.vendeur_id] > PAR_VENDEUR:
+                continue
+        gardees.append(a)
+
+    # Un article porté ne se compare pas à du neuf, qui le ferait paraître bradé. L'inverse
+    # est sans danger : au pire, une bonne affaire neuve passe inaperçue.
+    classe = _classe(annonce.etat)
+    memes = [a for a in gardees if _classe(a.etat) == classe]
+    gardees = memes if len(memes) >= minimum else \
+        [a for a in gardees if _classe(a.etat) >= classe]
+    if len(gardees) < minimum:
+        return []
+    milieu = median(a.prix for a in gardees)
+    gardees = [a for a in gardees if milieu / ABERRANT <= a.prix <= milieu * ABERRANT]
+    if len(gardees) < minimum or dispersion(gardees) > DISPERSION_MAX:
+        return []
+    return gardees
+
+
 def _pluriel(nom: str) -> str:
     return PLURIELS.get(nom) or (nom if nom.endswith("s") else nom + "s")
 
@@ -111,8 +164,8 @@ def _pluriel(nom: str) -> str:
 class Marche:
     """Trouve les annonces auxquelles comparer un prix, pendant une recherche."""
 
-    def __init__(self, base, client, minimum: int = 5):
-        self.base, self.client, self.minimum = base, client, minimum
+    def __init__(self, base, client):
+        self.base, self.client = base, client
         self.budget = BUDGET
         self.erreur: ErreurCollecte | None = None
 
@@ -129,7 +182,6 @@ class Marche:
         semblables = {a.id: a for a in meme_marque if type_article(a.titre, a.marque) == nom}
         if len(semblables) < ASSEZ:
             semblables |= {a.id: a for a in self._chercher(nom, annonce.marque)}
-        semblables.pop(annonce.id, None)
         return self._affiner(annonce, nom, list(semblables.values()))
 
     def _sans_type(self, annonce, variante, meme_marque) -> tuple[list, str]:
@@ -143,19 +195,25 @@ class Marche:
         principal, nombre = types.most_common(1)[0] if types else (None, 0)
         if nombre < 0.8 * types.total():
             return [], ""
-        return ([a for a in meme_marque if a.id != annonce.id
-                 and type_article(a.titre, a.marque) in (None, principal)], variante.reste)
+        groupe = [a for a in meme_marque if type_article(a.titre, a.marque) in (None, principal)]
+        return fiabiliser(annonce, groupe, MIN_TYPE), variante.reste
 
     def _affiner(self, annonce, nom: str, semblables: list) -> tuple[list, str]:
-        """Resserre sur le modèle (« Tabi », « Replica ») dès qu'il y a assez d'annonces."""
-        description, choix = f"{_pluriel(nom)} {annonce.marque}", semblables
+        """Tout le type d'article, ou un modèle précis (« Tabi », « Replica ») si ses prix sont
+        plus homogènes : c'est le signe que le mot désigne bien un modèle."""
+        description = f"{_pluriel(nom)} {annonce.marque}"
+        choix = fiabiliser(annonce, semblables, MIN_TYPE)
+        meilleure = dispersion(choix) if choix else float("inf")
+        resultat = choix, description
         for mot in mots_distinctifs(annonce.titre, annonce.marque):
             if mot in SANS_INTERET or mot in MOTS_DES_TYPES:
                 continue
-            groupe = [a for a in semblables if contient_mot(a.titre, mot)]
-            if self.minimum <= len(groupe) < len(choix):
-                choix, description = groupe, f"{_pluriel(nom)} {annonce.marque} « {mot} »"
-        return choix, description
+            groupe = fiabiliser(annonce, [a for a in semblables if contient_mot(a.titre, mot)],
+                                MIN_MODELE)
+            if groupe and dispersion(groupe) < meilleure:
+                meilleure = dispersion(groupe)
+                resultat = groupe, f"{description} « {mot} »"
+        return resultat
 
     def _chercher(self, nom: str, marque: str) -> list:
         cle = f"{nom}|{normaliser(marque)}"

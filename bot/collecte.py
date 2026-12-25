@@ -6,6 +6,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from curl_cffi import requests
 
@@ -202,6 +203,19 @@ class ClientVinted:
     def page(self, url: str) -> str:
         """Page publique d'une annonce."""
         return self._annexe("pages", url, "text/html").text
+
+    def image(self, url: str) -> bytes:
+        """Une photo, lue sur le serveur d'images de Vinted (pas de pause nécessaire)."""
+        adresse = urlsplit(url)
+        if adresse.scheme != "https" or not (adresse.hostname or "").endswith(".vinted.net"):
+            raise ErreurCollecte("Adresse de photo inattendue")
+        try:
+            r = self.session.get(url, timeout=15)
+        except Exception as e:  # réseau, délai dépassé
+            raise ErreurCollecte(f"Photo injoignable : {e}") from e
+        if r.status_code != 200:
+            raise ErreurCollecte(f"Photo refusée (réponse {r.status_code})")
+        return r.content
 
 
 def _jetons(taille: str) -> set[str]:

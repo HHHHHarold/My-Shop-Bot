@@ -1,15 +1,18 @@
+import io
 import json
 from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from bot import claviers
 from bot.collecte import Annonce, ClientVinted, ErreurCollecte
 from bot.confiance import (Page, Vendeur, indices_page, indices_texte, indices_vendeur, lire_page,
                            lire_profil)
 from bot.config import Recherche
-from test_boutons import Telephone
+from bot.montage import assembler
+from test_boutons import Telephone, jpeg
 
 
 def annonce(i, vid, prix=50, titre="Veste"):
@@ -67,7 +70,7 @@ def page(photos=4, description="Veste portée deux hivers, très bien entretenue
 
 
 def test_lire_page():
-    assert lire_page(page(3, "Très jolie")) == Page(3, "Très jolie")
+    assert lire_page(page(3, "Très jolie")) == Page(["p0", "p1", "p2"], "Très jolie")
     assert lire_page("<html>autre chose</html>") == Page(None, None)
     assert indices_page(Page(None, None)) == []  # illisible n'est pas suspect
 
@@ -113,14 +116,42 @@ def test_les_indices_se_cumulent(tel, profil, contenu, montree):
     tel.veilleur.passe_complete()
     assert len(alertes(tel)) == montree
     if montree:
-        assert "⚠️ Prudence" in alertes(tel)[0]
+        assert "Attention" in alertes(tel)[0]
 
 
 def test_un_prix_tres_bas_ne_compte_jamais(tel):
-    tel.annonces = [annonce(i, 100 + i, prix=200) for i in range(2, 12)] + [annonce(1, 7, prix=3)]
     tel.profils[7] = {"feedback_count": 1, "feedback_reputation": 1}
+    tel.annonces = [annonce(1, 7, prix=3)]
     tel.veilleur.passe_complete()
-    assert len(alertes(tel)) == 1 and "Prudence" not in alertes(tel)[0]
+    assert len(alertes(tel)) == 1 and "Attention" not in alertes(tel)[0]
+
+
+def test_plusieurs_photos_dans_l_alerte(tel):
+    tel.annonces = [annonce(1, 8)]
+    tel.veilleur.passe_complete()
+    assert Image.open(io.BytesIO(tel.derniere_photo)).size == (1210, 1610)  # quatre photos
+    tel.pages[2] = page(photos=1)
+    tel.annonces = [annonce(2, 8)]
+    tel.veilleur.passe_complete()
+    assert tel.derniere_photo == "p"  # une seule : l'adresse suffit
+
+
+@pytest.mark.parametrize("nombre, taille", [(2, (1210, 800)), (3, (1360, 1210)), (6, (1210, 1610))])
+def test_montage(nombre, taille):
+    assert Image.open(io.BytesIO(assembler([jpeg()] * nombre))).size == taille
+    assert assembler([jpeg(), b"pas une image"]) is None
+
+
+def test_photos_lues_seulement_chez_vinted():
+    with pytest.raises(ErreurCollecte):
+        ClientVinted().image("https://exemple.fr/a.jpg")
+
+
+def test_les_pages_sont_lues_une_seule_fois(tel):
+    tel.annonces = [annonce(1, 7), annonce(2, 8)]
+    tel.veilleur.passe_complete()
+    tel.ecrire(claviers.VERIFIER)
+    assert tel.pages_lues == ["https://x/1", "https://x/2"]
 
 
 def test_meme_article_en_plusieurs_exemplaires(tel):
@@ -133,21 +164,13 @@ def test_meme_article_en_plusieurs_exemplaires(tel):
     assert "sans aucun avis, même article en ligne plusieurs fois" in tel.dernier.texte
 
 
-def test_page_lue_seulement_en_cas_de_doute_et_une_fois(tel):
-    tel.profils = {7: NOUVEAU}
-    tel.annonces = [annonce(1, 7), annonce(2, 8)]
-    tel.veilleur.passe_complete()
-    tel.ecrire(claviers.VERIFIER)
-    assert tel.pages_lues == ["https://x/1"]
-
-
 def test_annonce_suspecte_ecartee_partout(tel):
     tel.profils[7], tel.pages[1] = NOUVEAU, page(photos=1)
     tel.annonces = [annonce(1, 7), annonce(2, 8)]
     tel.veilleur.passe_complete()
-    assert len(alertes(tel)) == 1 and "⭐ 4,8 · 42 avis" in alertes(tel)[0]
+    assert len(alertes(tel)) == 1 and "4,8/5 (42 avis)" in alertes(tel)[0]
     tel.ecrire(claviers.VERIFIER)
-    assert "1 annonce pour toi" in tel.dernier.texte and "1 annonce écartée" in tel.dernier.texte
+    assert "1 bonne affaire sur 1 annonce" in tel.dernier.texte and "1 annonce écartée" in tel.dernier.texte
     assert all("Veste 1" not in t for t in alertes(tel))
     assert sorted(tel.lus) == [7, 8]  # chaque profil n'est lu qu'une fois
 
@@ -174,21 +197,22 @@ def test_profils_illisibles_n_arretent_pas_les_alertes(tel):
 
 
 def test_trop_de_vendeurs_la_suite_au_passage_suivant(tel):
-    tel.annonces = [annonce(i, i) for i in range(1, 17)]
+    types = ["Veste", "Pull", "Jean", "Polo"]  # peu de chaque, pour garder un prix habituel
+    tel.annonces = [annonce(i, i, titre=types[i % 4]) for i in range(1, 13)]
+    tel.veilleur.passe_complete()
+    assert len(alertes(tel)) == 8  # un profil et une page chacune
     tel.veilleur.passe_complete()
     assert len(alertes(tel)) == 12
-    tel.veilleur.passe_complete()
-    assert len(alertes(tel)) == 16
 
 
 def test_voir_les_annonces_saute_les_suspectes(tel):
     tel.profils = {i: {"feedback_count": 0} for i in (1, 3)}
     tel.pages = {i: page(photos=1) for i in (1, 3)}
-    tel.annonces = [annonce(i, i, prix=100 + i) for i in range(1, 9)]
+    tel.annonces = [annonce(i, i, prix=130 + i) for i in range(1, 9)]
     tel.ecrire(claviers.LISTE)
     tel.toucher("Barbour")
-    tel.toucher("Voir les annonces")
-    assert len(alertes(tel)) == 5 and "encore 1" in tel.dernier.texte
+    tel.toucher("Voir les autres")
+    assert len(alertes(tel)) == 5 and "Il en reste 1" in tel.dernier.texte
     tel.toucher("suivantes")
     assert [t.split("</b>")[0][-1] for t in alertes(tel)] == ["2", "4", "5", "6", "7", "8"]
     assert "2 annonces écartées" in tel.dernier.texte

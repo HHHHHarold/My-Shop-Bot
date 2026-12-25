@@ -73,7 +73,7 @@ curl -fsSL https://raw.githubusercontent.com/HHHHHarold/My-Shop-Bot/main/deploy/
 La ligne vérifie d'abord que Vinted accepte le Mac, puis arrête le bot du serveur et reprend ses recherches (un seul bot à la fois par jeton Telegram). Pour revenir au serveur : ferme le bot du Mac, puis relance l'installation du serveur.
 
 - **Lancer le bot** : double-clic sur `lancer.command` dans le dossier `my-shop-bot`.
-- **Mettre à jour** : dans Telegram, « ❓ Aide » puis « 🔄 Mettre à jour le bot ». Le bot installe aussi la dernière version à chaque lancement. Tes recherches, tes favoris et `config.yaml` sont gardés.
+- **Mettre à jour** : dans Telegram, « Aide » puis « Mettre à jour le bot ». Le bot installe aussi la dernière version à chaque lancement. Tes recherches, tes favoris et `config.yaml` sont gardés.
 
 ### Parler au bot sur Telegram
 
@@ -83,24 +83,35 @@ Sous chaque annonce :
 
 | Bouton | Effet |
 |---|---|
-| 👍 Intéressé | garde l'annonce en favori, donne le lien et un message d'offre à copier |
-| 🙈 Ignorer | ne montre plus l'annonce, même remise en ligne ; si tu donnes une raison (trop cher, pas mon style, trop usé, ce vendeur), le bot en fait une règle, que « Annuler » retire |
-| 💬 Moins cher | trois offres (- 10, 20 et 30 %), avec le message à copier |
-| 📏 Autre taille | cherche la même chose dans une autre taille, et propose de la surveiller |
+| Intéressé | garde l'annonce en favori, donne le lien et un message d'offre à copier |
+| Ignorer | ne montre plus l'annonce, même remise en ligne ; si tu donnes une raison (trop cher, pas mon style, trop usé, ce vendeur), le bot en fait une règle, que « Annuler » retire |
+| Moins cher | trois offres (- 10, 20 et 30 %), avec le message à copier |
+| Autre taille | cherche la même chose dans une autre taille, et propose de la surveiller |
 
 On peut aussi écrire directement `Barbour Beaufort 50 max 80`, ou utiliser `/cherche`, `/liste`, `/favoris`, `/maintenant`, `/pause`, `/reprise`.
 
-« ⚡ Vérifier maintenant » montre les 3 annonces les plus intéressantes du moment, même déjà envoyées. « 👀 Voir les annonces », dans chaque recherche, montre toutes celles à ta taille. Les alertes automatiques, elles, ne concernent que les nouveautés.
+« Vérifier maintenant » montre les 3 meilleures affaires du moment, même déjà envoyées. Dans chaque recherche, « Voir les bonnes affaires » et « Voir les autres annonces » montrent le reste. Les alertes automatiques ne concernent que les nouveautés.
 
-Juste après une nouvelle recherche, le bot regarde Vinted et répond : les 3 meilleures annonces du moment, ou la raison pour laquelle il n'y a rien.
+Juste après une nouvelle recherche, le bot regarde Vinted, envoie les bonnes affaires et dit combien il a trouvé d'annonces.
 
-Une annonce n'est signalée que si tous les mots cherchés sont dans sa marque ou son titre, à la bonne taille, au bon état et sous ton prix maximum. Sans prix maximum, seules les vraies bonnes affaires passent.
+Une annonce n'est signalée que si c'est une **bonne affaire** : au moins 30 % sous le prix habituel, ou 20 % avec une marge de revente estimée à 30 € ou plus. Elle doit aussi contenir tous les mots cherchés, être à la bonne taille, au bon état et sous ton prix maximum. Être sous le prix maximum ne suffit jamais.
+
+### Prix habituel
+
+C'est le prix médian d'annonces de la même marque et du même type d'article, ou du même modèle quand ses prix sont plus homogènes. Le bot n'en donne un que s'il est fiable :
+
+- au moins 8 annonces semblables (5 pour un modèle précis), et pas plus de 2 par vendeur ;
+- un article porté n'est jamais comparé à du neuf, ni une taille adulte à une taille enfant ;
+- les prix aberrants (3 fois au-dessus ou au-dessous du prix médian) sont retirés ;
+- si les prix restent trop éloignés les uns des autres, il n'y a pas de prix habituel.
+
+Sans prix habituel, pas d'alerte. Ces annonces restent visibles avec « Voir les autres annonces ».
 
 Le type de vêtement est reconnu même avec une faute ou au pluriel. Si tu en donnes plusieurs (`t-shirt cardigan Universal Works`), le bot cherche l'un **ou** l'autre.
 
 ### Anti-arnaques
 
-Activé par défaut, réglable avec « 🛡 Anti-arnaques ». Chaque indice vaut des points ; à partir de 3, l'annonce est écartée, en dessous elle est montrée avec un avertissement.
+Activé par défaut, réglable avec « Anti-arnaques ». Chaque indice vaut des points ; à partir de 3, l'annonce est écartée, en dessous elle est montrée avec un avertissement.
 
 | Points | Indice |
 |---|---|
@@ -115,11 +126,11 @@ Activé par défaut, réglable avec « 🛡 Anti-arnaques ». Chaque indice vaut
 | 1 | description de moins de 15 lettres |
 | 1 | remise en main propre uniquement |
 
-Un prix bas n'est jamais un indice. La description et le nombre de photos ne sont lus que s'il y a un doute (moins de 5 avis, ou déjà un indice), pour limiter les demandes à Vinted. « Pas de paiement hors Vinted » ne compte évidemment pas. Le bot n'utilise pas d'IA et ne reconnaît pas une photo générée que l'annonce ne signale pas.
+Un prix bas n'est jamais un indice. Les trois derniers indices ne comptent plus dès qu'un vendeur a 5 avis. « Pas de paiement hors Vinted » ne compte évidemment pas. Le bot n'utilise pas d'IA et ne reconnaît pas une photo générée que l'annonce ne signale pas.
 
 ## Réglages
 
-Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tailles ou les seuils. Une annonce est signalée si elle est au moins 30 % sous le prix du marché estimé, ou si la marge de revente estimée atteint 30 €.
+Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tailles ou les seuils. 
 
 ## Pour les curieux
 
@@ -129,6 +140,7 @@ Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tai
 | `bot/marche.py` | choisit les annonces comparables : même marque, même type d'article, même modèle si possible |
 | `bot/confiance.py` | anti-arnaques : indices et points |
 | `bot/scoring.py` | prix comparé à la médiane des annonces comparables, marge, offre conseillée |
+| `bot/montage.py` | réunit jusqu'à 4 photos en une image |
 | `bot/telegram.py` | envoi des messages, texte d'une alerte |
 | `bot/db.py` | base `vinted.db` : annonces vues, favoris, recherches, pause |
 | `bot/conversation.py` | dialogue Telegram : messages et boutons |

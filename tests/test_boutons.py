@@ -1,10 +1,12 @@
 """Parcours complets avec un faux Telegram et un faux Vinted : on appuie sur les boutons
 affichés, comme sur le téléphone."""
+import io
 import json
 import sqlite3
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from bot import claviers, main, serveur
 from bot.collecte import Annonce
@@ -19,6 +21,12 @@ def annonce(i, titre="Veste Beaufort bleue", prix=60, taille="M", etat="Bon éta
                    f"https://www.vinted.fr/items/{i}", "https://photo", vendeur)
 
 
+def jpeg(taille=(300, 400)):
+    sortie = io.BytesIO()
+    Image.new("RGB", taille, "navy").save(sortie, "JPEG")
+    return sortie.getvalue()
+
+
 class Telephone:
     """Garde les messages comme l'écran, et refuse ce que Telegram refuserait."""
 
@@ -27,13 +35,23 @@ class Telephone:
                                  telegram_chat_id="1", recherches=[])
         self.base = Base(str(tmp_path / "t.db"))
         self.conv = Conversation(self.base, mise_a_jour=True)
-        self.ecran, self.bulle, self.annonces = {}, None, []
+        self.ecran, self.bulle, self.annonces, self.habituel = {}, None, [], 120
         monkeypatch.setattr(serveur, "appeler", self.appeler)
         monkeypatch.setattr(main, "envoyer", self.envoyer)
         self.veilleur = serveur.Veilleur(self.c, self.base, self)
 
     def rechercher(self, texte, nombre=48, page=1):
+        if nombre == 96:  # lecture d'un prix habituel
+            nom = texte.removesuffix(" Barbour")
+            return [Annonce(9000 + i, nom, "Barbour", "M", "Bon état", self.habituel, 0, "EUR",
+                            "u", "", f"m{i}") for i in range(8)]
         return self.annonces if page == 1 else []
+
+    def page(self, url):
+        return ""
+
+    def image(self, url):
+        return jpeg()
 
     def _afficher(self, texte, clavier, photo=False, mid=None):
         for b in sum((clavier or {}).get("inline_keyboard", []), []):
@@ -44,6 +62,7 @@ class Telephone:
 
     def envoyer(self, token, chat, texte, photo="", clavier=None):
         self._afficher(texte, clavier, bool(photo))
+        self.derniere_photo = photo
         return True
 
     def appeler(self, token, methode, reply_markup=None, **d):
@@ -84,7 +103,7 @@ class Telephone:
     def toucher(self, texte, m=None):
         m = m or self.dernier
         boutons = self.boutons(m)
-        b = next((b for b in boutons if b["text"].removeprefix("✅ ") == texte), None) or \
+        b = next((b for b in boutons if b["text"].removeprefix("✓ ") == texte), None) or \
             next(b for b in boutons if texte in b["text"])
         return self.toucher_data(b["callback_data"], m)
 
@@ -104,8 +123,8 @@ def alerte(tel):
     tel.base.ajouter_recherche(Recherche("Barbour", tailles=["M"], prix_max=80))
     tel.annonces = [annonce(1)]
     tel.veilleur.passe_complete()
-    assert [b["text"] for b in tel.boutons()] == ["👍 Intéressé", "🙈 Ignorer", "💬 Moins cher",
-                                                 "📏 Autre taille"]
+    assert [b["text"] for b in tel.boutons()] == ["Intéressé", "Ignorer", "Moins cher",
+                                                 "Autre taille"]
     return tel.dernier
 
 
@@ -194,40 +213,53 @@ def photos(tel, depuis=0):
     return [m for m in tel.ecran.values() if m.photo and m.id > depuis]
 
 
-def test_verifier_montre_des_annonces_deja_envoyees(tel, alerte):
+def test_verifier_montre_les_affaires_deja_envoyees(tel, alerte):
     tel.ecrire(claviers.VERIFIER)
     assert len(photos(tel)) == 2 and "Intéressé" in str(photos(tel)[1].clavier)
-    assert "Voici la plus intéressante" in tel.dernier.texte and "1 annonce pour toi" in tel.dernier.texte
+    assert "1 bonne affaire sur 1 annonce" in tel.dernier.texte
     # Une nouveauté est envoyée une seule fois, pas répétée parmi les meilleures.
     avant = tel.dernier.id
     tel.annonces = [annonce(1), annonce(2, "Pull", 20)]
     tel.ecrire(claviers.VERIFIER)
     assert ["Pull" in m.texte for m in photos(tel, avant)] == [True, False]
-    assert "dont 1 nouvelle" in tel.dernier.texte
     # Sans demande, rien n'est renvoyé.
     avant = tel.dernier.id
     tel.veilleur.passe_complete()
     assert tel.dernier.id == avant
 
 
-def test_voir_les_annonces_par_lots(tel, alerte):
-    tel.annonces = [annonce(i, f"Pull {i}", prix=70 + i) for i in range(10, 17)]  # 80 € maximum
+def test_plus_cher_que_d_habitude_n_est_jamais_propose(tel, alerte):
+    """Le cas signalé : sous le prix maximum, mais au-dessus du prix habituel."""
+    avant = tel.dernier.id
+    tel.annonces, tel.habituel = [annonce(5, "Pull", 70)], 50
+    tel.ecrire(claviers.VERIFIER)
+    assert photos(tel, avant) == [] and "aucune bonne affaire" in tel.dernier.texte
+    tel.toucher("Voir : Barbour")  # seulement si on demande à voir le reste
+    assert "40 % de plus que d'habitude" in photos(tel)[-1].texte
+    assert "ce ne sont pas de bonnes affaires" in tel.dernier.texte
+
+
+def test_voir_les_autres_par_lots(tel, alerte):
+    tel.annonces = [annonce(1)] + [annonce(i, f"Pull {i}", prix=100 + i) for i in range(10, 17)]
     tel.ecrire(claviers.LISTE)
     tel.toucher("Barbour")
     avant = tel.dernier.id
-    tel.toucher("Voir les annonces")
-    assert len(photos(tel, avant)) == 5 and "encore 2" in tel.dernier.texte
+    tel.toucher("Voir les bonnes affaires")
+    assert len(photos(tel, avant)) == 1 and "C'est tout" in tel.dernier.texte
+    avant = tel.dernier.id
+    tel.toucher("Voir les autres")
+    assert len(photos(tel, avant)) == 5 and "Il en reste 2" in tel.dernier.texte
     avant = tel.dernier.id
     tel.toucher("suivantes")
     assert len(photos(tel, avant)) == 2 and "C'est tout" in tel.dernier.texte
-    assert "au-dessus de ton maximum" in photos(tel)[-1].texte
+    assert "Au-dessus de ton maximum de 80 €" in photos(tel)[-1].texte
 
 
-def test_annonce_hors_budget_montree_puis_en_baisse(tel, alerte):
+def test_annonce_ordinaire_montree_puis_en_baisse(tel, alerte):
     tel.annonces = [annonce(5, "Pull", 95)]
     tel.ecrire(claviers.VERIFIER)
+    tel.toucher("Voir : Barbour")
     montree = photos(tel)[-1]
-    assert "au-dessus" in montree.texte
     tel.veilleur.passe_complete()
     tel.toucher("Ignorer", montree)
     tel.toucher("Annuler", tel.ecran[montree.id])
@@ -236,6 +268,11 @@ def test_annonce_hors_budget_montree_puis_en_baisse(tel, alerte):
     avant = tel.dernier.id
     tel.veilleur.passe_complete()
     assert len(photos(tel, avant)) == 1
+
+
+def test_anciens_boutons_a_emoticones(tel):
+    tel.ecrire("\U0001f4cb Mes recherches")
+    assert "pas encore de recherche" in tel.dernier.texte
 
 
 def test_autre_taille(tel, alerte):

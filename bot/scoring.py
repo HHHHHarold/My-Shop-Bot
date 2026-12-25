@@ -20,14 +20,13 @@ class Evaluation:
     marge_revente: float   # prix du marché - coût total
     offre_conseillee: float
     score: float
-    raisons: list[str]
+    bonne_affaire: bool = False  # la seule règle, valable partout dans le bot
+    revente: bool = False
     reference: str = ""    # à quoi le prix a été comparé, en clair
+    nombre: int = 0        # à combien d'annonces
     vendeur: str = ""      # étoiles et nombre d'avis, en clair
     prudence: list[str] = field(default_factory=list)
-
-    @property
-    def interessante(self) -> bool:
-        return bool(self.raisons)
+    photos: list[str] = field(default_factory=list)
 
 
 def evaluer(annonce: Annonce, comparables: list[Annonce], reglages: dict,
@@ -45,15 +44,11 @@ def evaluer(annonce: Annonce, comparables: list[Annonce], reglages: dict,
     offre = round(annonce.prix * (1 - reglages.get("remise_offre", 0.15)))
 
     score = round(remise * 100 + etats_bonus.get(annonce.etat, 0), 1)
-
-    raisons = []
-    if remise >= reglages.get("seuil_remise", 0.30):
-        raisons.append(f"{remise:.0%} sous le prix du marché")
-    if marge >= reglages.get("seuil_marge_revente", 30.0):
-        raisons.append(f"revente possible, marge ≈ {marge:.0f} €")
-
-    return Evaluation(annonce, prix_marche, cout, remise, marge, offre, score, raisons,
-                      f"{len(autres)} annonces de {reference}" if reference else "")
+    revente = (marge >= reglages.get("seuil_marge_revente", 30.0)
+               and remise >= reglages.get("seuil_remise_revente", 0.20))
+    return Evaluation(annonce, prix_marche, cout, remise, marge, offre, score,
+                      bonne_affaire=revente or remise >= reglages.get("seuil_remise", 0.30),
+                      revente=revente, reference=reference, nombre=len(autres))
 
 
 def message_negociation(titre: str, offre: float) -> str:
@@ -110,20 +105,10 @@ def sans_marche(annonce: Annonce, reglages: dict) -> Evaluation:
     """Évaluation minimale, quand il n'y a pas assez d'annonces pour connaître le marché."""
     port = reglages.get("frais_port_estimes", 5.0)
     offre = round(annonce.prix * (1 - reglages.get("remise_offre", 0.15)))
-    return Evaluation(annonce, 0.0, annonce.prix_total + port, 0.0, 0.0, offre, 0.0, [])
+    return Evaluation(annonce, 0.0, annonce.prix_total + port, 0.0, 0.0, offre, 0.0)
 
 
-def decider(annonce: Annonce, comparables: list[Annonce], prix_max: float | None,
-            reglages: dict, etats_bonus: dict, reference: str = "") -> Evaluation | None:
-    """Renvoie l'évaluation si l'annonce mérite une alerte, sinon None.
-
-    Avec un prix maximum : toute annonce sous ce prix est signalée.
-    Sans prix maximum : seulement les vraies bonnes affaires (remise ou marge)."""
-    ev = evaluer(annonce, comparables, reglages, etats_bonus, reference)
-    if prix_max:
-        if annonce.prix > prix_max:
-            return None
-        ev = ev or sans_marche(annonce, reglages)
-        ev.raisons.insert(0, f"sous ton prix max de {prix_max:.0f} €")
-        return ev
-    return ev if ev and ev.interessante else None
+def a_signaler(ev: Evaluation | None, prix_max: float | None) -> bool:
+    """Une alerte est une bonne affaire (nettement sous un prix habituel fiable) et respecte
+    ton prix maximum. Être sous ce maximum ne suffit jamais."""
+    return bool(ev and ev.bonne_affaire and not (prix_max and ev.annonce.prix > prix_max))
