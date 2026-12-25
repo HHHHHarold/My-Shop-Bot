@@ -1,41 +1,42 @@
 """Version toujours allumée, pour un serveur en ligne.
 
-- Répond tout de suite sur Telegram (/cherche, /liste, /stop, /pause…).
+- Répond tout de suite sur Telegram, aux messages comme aux boutons.
 - Vérifie Vinted toutes les N minutes (config.yaml : intervalle_minutes).
 
 Lancement : python -m bot.serveur
 """
 import html
 import logging
+import os
 import queue
 import re
 import subprocess
 import threading
 import time
 
+from . import claviers
 from . import config as cfg
-from .bilan import alerte_panne, bilan_general, premier_bilan
+from .bilan import alerte_panne, autre_taille, bilan_general, meilleures, premier_bilan
+from .claviers import Reponse
 from .collecte import ClientVinted, VintedInjoignable
-from .conversation import Conversation
+from .conversation import MAINTENANT, MISE_A_JOUR, AutreTaille, Conversation
 from .db import Base
-from .main import passe, traiter
+from .main import envoyer_alerte, passe, traiter
+from .scoring import sans_marche
 from .telegram import appeler
 
 log = logging.getLogger("bot.serveur")
 
 COMMANDES = [
-    {"command": "cherche", "description": "Nouvelle recherche précise"},
+    {"command": "cherche", "description": "Nouvelle recherche"},
     {"command": "liste", "description": "Mes recherches"},
-    {"command": "stop", "description": "Supprimer une recherche (ex. /stop 3)"},
-    {"command": "pause", "description": "Couper les alertes"},
-    {"command": "reprise", "description": "Relancer les alertes"},
+    {"command": "favoris", "description": "Mes favoris"},
     {"command": "maintenant", "description": "Vérifier Vinted tout de suite"},
-    {"command": "aide", "description": "Aide"},
+    {"command": "aide", "description": "Aide et boutons"},
 ]
-
+BOUTON_INCONNU = "Ce bouton ne marche plus. Sers-toi du menu en bas."
 
 PAGES_PREMIERE_FOIS = 3  # une nouvelle recherche remonte plus loin que les nouveautés
-MAINTENANT = "maintenant"
 ATTENTE_PANNE_MIN = 30 * 60
 ATTENTE_PANNE_MAX = 4 * 3600
 
@@ -52,12 +53,25 @@ def version() -> str:
         return ""
 
 
-def dire(c, texte: str):
-    envoi = {"chat_id": c.telegram_chat_id, "disable_web_page_preview": True}
+def dire(c, texte: str, clavier: dict | None = None, repond_a: int | None = None):
+    envoi = {"chat_id": c.telegram_chat_id, "disable_web_page_preview": True,
+             "reply_markup": clavier}
+    if repond_a:
+        envoi["reply_parameters"] = {"message_id": repond_a, "allow_sending_without_reply": True}
     if appeler(c.telegram_token, "sendMessage", text=texte, parse_mode="HTML", **envoi) is None:
         # Mise en forme refusée ou réseau instable : second essai en texte simple.
         brut = html.unescape(re.sub(r"<[^>]+>", "", texte))
         appeler(c.telegram_token, "sendMessage", text=brut, **envoi)
+
+
+def remplacer(c, message: dict, texte: str, clavier: dict | None) -> bool:
+    """Modifie un message déjà envoyé ; sous une photo, le texte est une légende."""
+    envoi = {"chat_id": c.telegram_chat_id, "message_id": message["message_id"],
+             "parse_mode": "HTML", "reply_markup": clavier}
+    if message.get("photo"):
+        return appeler(c.telegram_token, "editMessageCaption", caption=texte, **envoi) is not None
+    return appeler(c.telegram_token, "editMessageText", text=texte,
+                   disable_web_page_preview=True, **envoi) is not None
 
 
 class Veilleur:
@@ -104,12 +118,30 @@ class Veilleur:
         """Lance une recherche tout juste créée et raconte le résultat."""
         try:
             bilan = traiter(self.c, self.base, self.client, recherche, pages=PAGES_PREMIERE_FOIS)
-            dire(self.c, premier_bilan(bilan))
+            dire(self.c, premier_bilan(bilan), claviers.regler(recherche.id))
             self._noter(bilan.erreur, deja_dit=True)
         except Exception:
             log.exception("Erreur pendant la première recherche")
             dire(self.c, f"Oups, je n'ai pas pu vérifier la recherche n° {recherche.id}. "
                          "Elle est enregistrée, je réessaie bientôt.")
+
+
+    def autre_taille(self, demande: AutreTaille):
+        """Montre les meilleures annonces dans la taille demandée, puis propose de surveiller."""
+        try:
+            r = demande.recherche
+            bilan = traiter(self.c, self.base, self.client, r, pages=PAGES_PREMIERE_FOIS,
+                            alerter=False)
+            montrees = sum(envoyer_alerte(self.c, self.base,
+                                          ev or sans_marche(a, self.c.reglages), r)
+                           for a, ev in meilleures(bilan))
+            dire(self.c, autre_taille(bilan, montrees), claviers.lignes([claviers.bouton(
+                "🔔 Surveiller aussi cette taille",
+                f"a:suivre:{demande.annonce_id}:{r.tailles[0]}")]))
+            self._noter(bilan.erreur, deja_dit=True)
+        except Exception:
+            log.exception("Erreur pendant la recherche d'une autre taille")
+            dire(self.c, "Oups, la recherche a échoué de mon côté. Réessaie dans un moment.")
 
 
 def boucle_vinted(c, demandes: queue.Queue):
@@ -127,8 +159,59 @@ def boucle_vinted(c, demandes: queue.Queue):
         if demande is None or demande == MAINTENANT:
             veilleur.passe_complete(demandee=demande == MAINTENANT)
             derniere = time.monotonic()
+        elif isinstance(demande, AutreTaille):
+            veilleur.autre_taille(demande)
         else:
             veilleur.premiere_fois(demande)
+
+
+def traiter_message(c, conv: Conversation, message: dict):
+    try:
+        reponse = conv.repondre(message["text"])
+    except Exception:
+        log.exception("Erreur en traitant un message")
+        conv.demande = None
+        reponse = Reponse("Oups, une erreur de mon côté. Réessaie dans un moment.")
+    dire(c, reponse.texte, reponse.clavier)
+
+
+def traiter_bouton(c, conv: Conversation, appui: dict):
+    message = appui["message"]
+    try:
+        reponse = conv.appuyer(appui.get("data") or "")
+    except Exception:
+        log.exception("Erreur en traitant un bouton")
+        conv.demande = None
+        reponse = Reponse(bulle=BOUTON_INCONNU)
+    # Sans cette réponse, Telegram laisse le bouton « en chargement ».
+    appeler(c.telegram_token, "answerCallbackQuery", callback_query_id=appui["id"],
+            text=reponse.bulle or None)
+    if appui.get("data", "").startswith("a:oui:") and reponse.texte:
+        appeler(c.telegram_token, "editMessageReplyMarkup", chat_id=c.telegram_chat_id,
+                message_id=message["message_id"],
+                reply_markup=claviers.alerte(int(appui["data"].split(":")[2]), favori=True))
+    if not reponse.texte:
+        return
+    if reponse.remplace and remplacer(c, message, reponse.texte, reponse.clavier):
+        return
+    dire(c, reponse.texte, reponse.clavier,
+         None if reponse.remplace else message["message_id"])
+
+
+def recevoir(c, conv: Conversation, maj: dict):
+    """Traite une nouveauté Telegram et renvoie l'éventuel travail à faire ensuite."""
+    appui = maj.get("callback_query")
+    message = (appui or maj).get("message") or {}
+    # Sécurité : le bot n'obéit qu'à ta conversation.
+    if str((message.get("chat") or {}).get("id", "")) != str(c.telegram_chat_id):
+        return None
+    if appui:
+        traiter_bouton(c, conv, appui)
+    elif message.get("text"):
+        traiter_message(c, conv, message)
+    else:
+        return None
+    return conv.demande
 
 
 def main():
@@ -138,43 +221,38 @@ def main():
         raise SystemExit("TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID manquant dans .env")
 
     base = Base(c.db_path)
-    conv = Conversation(base)
+    # lancer.command fournit ce chemin : y créer un fichier demande une mise à jour.
+    relance = os.getenv("BOT_FICHIER_RELANCE", "")
+    conv = Conversation(base, mise_a_jour=bool(relance))
     demandes: queue.Queue = queue.Queue()
     threading.Thread(target=boucle_vinted, args=(c, demandes), daemon=True).start()
 
     appeler(c.telegram_token, "setMyCommands", commands=COMMANDES)
-    dire(c, f"🟢 Bot Vinted démarré (version {version() or 'inconnue'}). "
-            "Envoie /aide pour voir ce que je sais faire.")
+    dire(c, f"🟢 Je suis en route (version {version() or 'inconnue'}). "
+            "Tout se passe avec les boutons en bas de l'écran.",
+         claviers.menu(base.lire("pause") == "1"))
     log.info("Bot démarré, en attente des messages Telegram")
 
     decalage = None
     while True:
-        maj = appeler(c.telegram_token, "getUpdates", delai=30, timeout=30,
-                      offset=decalage, allowed_updates=["message"])
+        maj = appeler(c.telegram_token, "getUpdates", delai=30, timeout=30, offset=decalage,
+                      allowed_updates=["message", "callback_query"])
         if maj is None:
             time.sleep(5)  # réseau ou Telegram indisponible : on réessaie calmement
             continue
         for u in maj:
             decalage = u["update_id"] + 1
-            msg = u.get("message") or {}
-            chat = str((msg.get("chat") or {}).get("id", ""))
-            texte = msg.get("text") or ""
-            # Sécurité : le bot n'obéit qu'à ta conversation.
-            if chat != str(c.telegram_chat_id) or not texte:
-                continue
-            demande = None
-            if texte.lower().startswith("/maintenant"):
-                demande = MAINTENANT
-                reponse = "🔎 Je vérifie Vinted maintenant, réponse dans une à deux minutes."
-            else:
-                try:
-                    reponse = conv.repondre(texte)
-                    demande = conv.nouvelle
-                except Exception:
-                    log.exception("Erreur en traitant un message")
-                    reponse = "Oups, une erreur de mon côté. Réessaie ou envoie /aide."
-            dire(c, reponse)
-            if demande:  # après la confirmation, pour garder les messages dans l'ordre
+            demande = recevoir(c, conv, u)
+            if demande == MISE_A_JOUR:
+                # On accuse réception de l'appui, sinon il serait relu à chaque démarrage.
+                if appeler(c.telegram_token, "getUpdates", timeout=0, offset=decalage) is None:
+                    dire(c, "Oups, Telegram ne répond pas bien. Réessaie dans un moment.")
+                    continue
+                with open(relance, "w"):
+                    pass
+                log.info("Mise à jour demandée, arrêt")
+                return
+            if demande:  # après la réponse, pour garder les messages dans l'ordre
                 demandes.put(demande)
 
 

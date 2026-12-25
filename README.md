@@ -70,20 +70,27 @@ Vinted bloque parfois les serveurs. Le bot peut alors tourner sur un Mac, avec s
 curl -fsSL https://raw.githubusercontent.com/HHHHHarold/My-Shop-Bot/main/deploy/installer-mac.sh | bash -s -- ADRESSE_DU_SERVEUR
 ```
 
-La ligne vérifie d'abord que Vinted accepte le Mac, puis arrête le bot du serveur et reprend ses recherches (un seul bot à la fois par jeton Telegram). Pour le relancer plus tard : double-clic sur `lancer.command` dans le dossier `my-shop-bot`. Pour revenir au serveur : ferme le bot du Mac, puis relance l'installation du serveur.
+La ligne vérifie d'abord que Vinted accepte le Mac, puis arrête le bot du serveur et reprend ses recherches (un seul bot à la fois par jeton Telegram). Pour revenir au serveur : ferme le bot du Mac, puis relance l'installation du serveur.
+
+- **Lancer le bot** : double-clic sur `lancer.command` dans le dossier `my-shop-bot`.
+- **Mettre à jour** : dans Telegram, « ❓ Aide » puis « 🔄 Mettre à jour le bot ». Le bot installe aussi la dernière version à chaque lancement. Tes recherches, tes favoris et `config.yaml` sont gardés.
 
 ### Parler au bot sur Telegram
 
-| Message | Effet |
-|---|---|
-| `/cherche` | nouvelle recherche, le bot pose les questions (marque et modèle, taille, prix max, état, pour qui) |
-| `/cherche Barbour Beaufort 50 max 80` | tout d'un coup ; ajoute `pour Louise` si besoin |
-| `/liste` | tes recherches |
-| `/stop 3` | supprime la recherche n° 3 |
-| `/pause`, `/reprise` | coupe ou relance les alertes |
-| `/maintenant` | vérifie Vinted tout de suite |
+Tout se fait avec les boutons du menu, en bas de l'écran : nouvelle recherche, mes recherches, mes favoris, vérifier maintenant, pause, aide.
 
-Juste après `/cherche`, le bot regarde Vinted et répond : les 3 meilleures annonces du moment, ou la raison pour laquelle il n'y a rien.
+Sous chaque annonce :
+
+| Bouton | Effet |
+|---|---|
+| 👍 Intéressé | garde l'annonce en favori, donne le lien et un message d'offre à copier |
+| 🙈 Ignorer | ne montre plus l'annonce, même remise en ligne ; si tu donnes une raison (trop cher, pas mon style, trop usé, ce vendeur), le bot en fait une règle, que « Annuler » retire |
+| 💬 Moins cher | trois offres (- 10, 20 et 30 %), avec le message à copier |
+| 📏 Autre taille | cherche la même chose dans une autre taille, et propose de la surveiller |
+
+On peut aussi écrire directement `Barbour Beaufort 50 max 80 pour Louise`, ou utiliser `/cherche`, `/liste`, `/favoris`, `/maintenant`, `/pause`, `/reprise`.
+
+Juste après une nouvelle recherche, le bot regarde Vinted et répond : les 3 meilleures annonces du moment, ou la raison pour laquelle il n'y a rien.
 
 Une annonce n'est signalée que si tous les mots cherchés sont dans sa marque ou son titre, à la bonne taille, au bon état et sous ton prix maximum. Sans prix maximum, seules les vraies bonnes affaires passent.
 
@@ -99,10 +106,13 @@ Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tai
 |---|---|
 | `bot/collecte.py` | lecture du catalogue public Vinted, pauses entre requêtes |
 | `bot/scoring.py` | prix comparé à la médiane des annonces de la même marque, marge, offre conseillée |
-| `bot/telegram.py` | message avec photo, prix, marge, offre et texte de négociation |
-| `bot/db.py` | historique `vinted.db` (pas de doublons), recherches, pause |
-| `bot/conversation.py` | dialogue Telegram (/cherche, /liste, /stop…) |
+| `bot/telegram.py` | envoi des messages, texte d'une alerte |
+| `bot/db.py` | base `vinted.db` : annonces vues, favoris, recherches, pause |
+| `bot/conversation.py` | dialogue Telegram : messages et boutons |
+| `bot/claviers.py` | mise en page des boutons |
+| `bot/apprentissage.py` | règles retenues quand tu ignores une annonce |
 | `bot/requete.py` | comprend le texte d'une recherche (type de vêtement, fautes) |
 | `bot/bilan.py` | messages de résultat après /cherche et /maintenant |
 | `bot/serveur.py` | version toujours allumée pour le serveur |
+| `deploy/lancer-mac.sh` | lancement et mise à jour sur Mac |
 | `deploy/installer.sh` | installation et mise à jour du serveur en une ligne |

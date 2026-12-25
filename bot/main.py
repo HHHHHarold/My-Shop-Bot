@@ -11,12 +11,14 @@ import argparse
 import logging
 from dataclasses import dataclass, field
 
+from . import claviers
 from . import config as cfg
+from .apprentissage import ecartee
 from .collecte import Annonce, ClientVinted, ErreurCollecte, VintedInjoignable, filtrer_tailles
 from .config import Recherche
 from .db import Base
 from .requete import comprendre
-from .scoring import Evaluation, decider, etat_suffisant, evaluer
+from .scoring import Evaluation, decider, etat_suffisant, evaluer, normaliser
 from .telegram import envoyer, formater
 
 log = logging.getLogger("bot")
@@ -31,6 +33,7 @@ class Bilan:
     bonne_taille: list[Annonce] = field(default_factory=list)
     # à la bonne taille et au bon état, avec le prix du marché quand il est connu
     candidates: list[tuple[Annonce, Evaluation | None]] = field(default_factory=list)
+    ecartees: int = 0  # ignorées par toi, ou contraires à ce que tu as dit en ignorant
     envoyees: int = 0
     deja_envoyees: int = 0
     erreur: ErreurCollecte | None = None  # dernière requête restée sans réponse
@@ -53,12 +56,28 @@ def _lire_pages(client, texte: str, nombre: int, pages: int
     return list(annonces.values()), None
 
 
+def envoyer_alerte(c, base: Base, ev: Evaluation, recherche: Recherche) -> bool:
+    """Envoie une annonce avec ses boutons. En cas d'échec, elle sera retentée plus tard."""
+    a = ev.annonce
+    texte = formater(ev, recherche.profil)
+    connue = base.annonce(a.id)
+    clavier = claviers.alerte(a.id, favori=bool(connue and connue["avis"] == "oui"))
+    if not envoyer(c.telegram_token, c.telegram_chat_id, texte, a.photo, clavier):
+        return False
+    base.enregistrer(a, recherche, ev, envoyee=True, message=texte)
+    return True
+
+
 def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bool = False,
-            pages: int = 1) -> Bilan:
-    """Lance une recherche, envoie ses alertes et renvoie son bilan."""
+            pages: int = 1, alerter: bool = True) -> Bilan:
+    """Lance une recherche, envoie ses alertes (sauf alerter=False) et renvoie son bilan."""
     r = c.reglages
     bilan = Bilan(recherche)
     traitees: set[int] = set()
+    ignorees = base.ignorees()
+    ids_ignores = {x["id"] for x in ignorees}
+    articles_ignores = {(x["vendeur"], normaliser(x["titre"])) for x in ignorees if x["vendeur"]}
+    vendeurs = set(base.vendeurs_masques())
     for variante in comprendre(recherche.texte).variantes():
         log.info("Recherche « %s » pour %s", variante.texte, recherche.profil)
         annonces, erreur = _lire_pages(client, variante.texte,
@@ -72,7 +91,10 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
         nouvelles = [a for a in comparables if a.id not in traitees]
         traitees.update(a.id for a in nouvelles)
         a_la_taille = filtrer_tailles(nouvelles, recherche.tailles)
-        candidates = [a for a in a_la_taille if etat_suffisant(a.etat, recherche.etat_min)]
+        en_bon_etat = [a for a in a_la_taille if etat_suffisant(a.etat, recherche.etat_min)]
+        candidates = [a for a in en_bon_etat if a.id not in ids_ignores
+                      and not ecartee(a, recherche, vendeurs, articles_ignores)]
+        bilan.ecartees += len(en_bon_etat) - len(candidates)
         bilan.correspondent += nouvelles
         bilan.bonne_taille += a_la_taille
         log.info("%d annonces, %d correspondent, %d à la bonne taille et au bon état",
@@ -80,22 +102,20 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
 
         for a in candidates:
             bilan.candidates.append((a, evaluer(a, comparables, r, c.etats_bonus)))
+            if not alerter:
+                continue
             if base.deja_envoyee(a.id):
                 bilan.deja_envoyees += 1
                 continue
             ev = decider(a, comparables, recherche.prix_max, r, c.etats_bonus)
             if ev is None:
                 if not essai:
-                    base.enregistrer(a, recherche.profil)
+                    base.enregistrer(a, recherche)
                 continue
-            texte = formater(ev, recherche.profil)
             if essai:
-                print(texte, "\n" + "-" * 40)
+                print(formater(ev, recherche.profil), "\n" + "-" * 40)
                 continue
-            ok = envoyer(c.telegram_token, c.telegram_chat_id, texte, a.photo)
-            if ok:  # en cas d'échec, l'annonce sera retentée au prochain passage
-                base.enregistrer(a, recherche.profil, ev, envoyee=True)
-                bilan.envoyees += 1
+            bilan.envoyees += envoyer_alerte(c, base, ev, recherche)
         if isinstance(erreur, VintedInjoignable):
             break
     return bilan

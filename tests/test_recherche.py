@@ -33,7 +33,7 @@ class FauxVinted:
 @pytest.fixture
 def bot(tmp_path, monkeypatch):
     alertes = []
-    monkeypatch.setattr(main, "envoyer", lambda t, c, texte, photo="": alertes.append(texte) or True)
+    monkeypatch.setattr(main, "envoyer", lambda t, c, texte, photo="", clavier=None: alertes.append(texte) or True)
     c = SimpleNamespace(reglages={}, etats_bonus={}, telegram_token="t", telegram_chat_id="1",
                         recherches=[])
     return SimpleNamespace(c=c, base=Base(str(tmp_path / "t.db")), alertes=alertes)
@@ -65,20 +65,20 @@ def test_lire_etat():
 def test_la_recherche_de_la_capture_donne_des_annonces(bot):
     conv = Conversation(bot.base)
     for m in ("/cherche", DEMANDE, "L", "Aucun", "1 eg 2", "Harold"):
-        fin = conv.repondre(m)
+        fin = conv.repondre(m).texte
     assert "t-shirt ou cardigan Universal Works" in fin and "très bon état minimum" in fin
     vinted = FauxVinted({
         "t-shirt Universal Works": [annonce(i, "Tee shirt rayé", 30) for i in range(1, 8)],
         "cardigan Universal Works": [annonce(i, "Cardigan laine", 100) for i in range(11, 18)]
         + [annonce(20, "Gilet laine", 50), annonce(21, "Cardigan", 20, taille="M")],
     })
-    b = traiter(bot.c, bot.base, vinted, conv.nouvelle, pages=3)
+    b = traiter(bot.c, bot.base, vinted, conv.demande, pages=3)
     # Seul le gilet à 50 € est bradé ; les t-shirts ne sont pas comparés aux cardigans.
     assert len(b.candidates) == 15 and b.envoyees == 1 and "Gilet laine" in bot.alertes[0]
     message = premier_bilan(b)
     assert "15 annonces" in message and "Les 3 meilleures" in message
     assert message.index("Gilet laine") < message.index("Tee shirt")
-    assert traiter(bot.c, bot.base, vinted, conv.nouvelle).envoyees == 0  # pas de doublon
+    assert traiter(bot.c, bot.base, vinted, conv.demande).envoyees == 0  # pas de doublon
 
 
 def test_annonce_ecartee_reste_disponible_pour_une_autre_recherche(bot):
@@ -105,7 +105,7 @@ def test_bilan_explique_chaque_absence(bot):
 def test_boucle_repond_aux_demandes(bot, monkeypatch):
     messages = []
 
-    def dire(c, texte):
+    def dire(c, texte, *a):
         messages.append(texte)
         if len(messages) == 2:
             raise SystemExit  # arrête la boucle
@@ -127,7 +127,7 @@ def test_boucle_repond_aux_demandes(bot, monkeypatch):
 
 def test_panne_dite_une_fois_puis_retour(bot, monkeypatch):
     messages = []
-    monkeypatch.setattr(serveur, "dire", lambda c, texte: messages.append(texte))
+    monkeypatch.setattr(serveur, "dire", lambda c, texte, *a: messages.append(texte))
     for marque in ("Barbour", "Levi's"):
         bot.base.ajouter_recherche(Recherche(marque))
     vinted = FauxVinted(panne=True)
@@ -173,4 +173,4 @@ def test_client_s_arrete_vite(reponses, appels, erreur):
 
 
 def test_bilan_general_sans_recherche():
-    assert "/cherche" in bilan_general([])
+    assert "Nouvelle recherche" in bilan_general([])
