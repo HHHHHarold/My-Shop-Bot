@@ -27,6 +27,13 @@ class AutreTaille:
     annonce_id: int
 
 
+@dataclass
+class VoirAnnonces:
+    """Demande ponctuelle : montrer les annonces d'une recherche, même déjà envoyées."""
+    recherche: Recherche
+    depart: int = 0
+
+
 AIDE = (
     "Je surveille Vinted et je t'envoie les annonces qui te correspondent.\n\n"
     "Sous chaque annonce :\n"
@@ -114,7 +121,7 @@ def _lister(tailles: list[str]) -> str:
     return ", ".join(tailles).replace(".", ",")
 
 
-def _resume(r: Recherche) -> str:
+def resume(r: Recherche) -> str:
     """Une recherche en une ligne de bouton."""
     prix = f"{r.prix_max:.0f} € max" if r.prix_max else "bonnes affaires"
     texte = comprendre(r.texte).texte
@@ -236,8 +243,8 @@ class Conversation:
             action, aid, *valeur = reste.split(":", 2)
             return self._annonce(action, int(aid), valeur[0] if valeur else "")
         if famille == "r":
-            action, rid = reste.split(":")
-            return self._recherche(action, int(rid))
+            action, rid, *valeur = reste.split(":")
+            return self._recherche(action, int(rid), int(valeur[0]) if valeur else 0)
         if reste == "cherche":
             return self.repondre("/cherche")
         if reste == "liste":
@@ -365,8 +372,8 @@ class Conversation:
             return Reponse("Tu n'as pas encore de recherche.",
                            lignes([bouton(claviers.NOUVELLE, "m:cherche")]))
         pause = "\n⏸ Les alertes sont en pause." if self.base.lire("pause") == "1" else ""
-        boutons = [[bouton(_resume(r), f"r:voir:{r.id}")] for r in recherches[:90]]
-        return Reponse(f"📋 Tes recherches. Touche celle que tu veux régler.{pause}",
+        boutons = [[bouton(resume(r), f"r:voir:{r.id}")] for r in recherches[:90]]
+        return Reponse(f"📋 Tes recherches. Touche celle que tu veux voir ou régler.{pause}",
                        lignes(*boutons))
 
     def _fiche(self, r: Recherche, debut: str = "", remplace: bool = True) -> Reponse:
@@ -377,18 +384,22 @@ class Conversation:
             appris.append("sans : " + html.escape(", ".join(r.filtres["mots"])))
         texte = f"{debut}{decrire(r)}" + (f"\n🙈 {' · '.join(appris)}" if appris else "")
         return Reponse(texte, lignes(
+            [bouton("👀 Voir les annonces", f"r:annonces:{r.id}")],
             [bouton("📏 Taille", f"r:tailles:{r.id}"), bouton("💶 Prix", f"r:prix_max:{r.id}"),
              bouton("✨ État", f"r:etat_min:{r.id}")],
             [bouton("♻️ Oublier ce que je n'aimais pas", f"r:oublier:{r.id}")] if appris else [],
             [bouton("🗑 Supprimer", f"r:suppr:{r.id}"), bouton("⬅️ Retour", "m:liste")]),
             remplace)
 
-    def _recherche(self, action: str, rid: int) -> Reponse:
+    def _recherche(self, action: str, rid: int, depart: int = 0) -> Reponse:
         r = self.base.recherche(rid)
         if r is None:
             return Reponse(bulle="Cette recherche n'existe plus.")
         if action == "voir":
             return self._fiche(r)
+        if action == "annonces":
+            self.demande = VoirAnnonces(r, depart)
+            return Reponse("🔎 Je vais chercher les annonces, une petite minute.")
         if action in ("tailles", "prix_max", "etat_min"):
             self._ouvrir(action, rid=rid, brouillon={"tailles": list(r.tailles)},
                          categorie=claviers.categorie(r.texte, r.tailles[0] if r.tailles else ""))

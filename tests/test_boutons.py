@@ -9,7 +9,7 @@ import pytest
 from bot import claviers, main, serveur
 from bot.collecte import Annonce
 from bot.config import Recherche
-from bot.conversation import MAINTENANT, MISE_A_JOUR, Conversation
+from bot.conversation import MAINTENANT, MISE_A_JOUR, Conversation, VoirAnnonces
 from bot.db import Base
 from bot.scoring import message_negociation, offres
 
@@ -70,7 +70,11 @@ class Telephone:
         demande = serveur.recevoir(self.c, self.conv, maj)
         if isinstance(demande, Recherche):
             self.veilleur.premiere_fois(demande)
-        elif demande and demande not in (MAINTENANT, MISE_A_JOUR):
+        elif demande == MAINTENANT:
+            self.veilleur.passe_complete(demandee=True)
+        elif isinstance(demande, VoirAnnonces):
+            self.veilleur.voir_annonces(demande)
+        elif demande and demande != MISE_A_JOUR:
             self.veilleur.autre_taille(demande)
         return demande
 
@@ -184,6 +188,54 @@ def test_ignorer_apprend_et_s_annule(tel, alerte, touches, ecartees, gardees):
     assert tel.ecran[alerte.id].texte == avant
     b = main.traiter(tel.c, tel.base, tel, tel.base.recherches()[0], alerter=False)
     assert len(b.candidates) == len(ecartees + gardees)
+
+
+def photos(tel, depuis=0):
+    return [m for m in tel.ecran.values() if m.photo and m.id > depuis]
+
+
+def test_verifier_montre_des_annonces_deja_envoyees(tel, alerte):
+    tel.ecrire(claviers.VERIFIER)
+    assert len(photos(tel)) == 2 and "Intéressé" in str(photos(tel)[1].clavier)
+    assert "Voici la plus intéressante" in tel.dernier.texte and "1 annonce pour toi" in tel.dernier.texte
+    # Une nouveauté est envoyée une seule fois, pas répétée parmi les meilleures.
+    avant = tel.dernier.id
+    tel.annonces = [annonce(1), annonce(2, "Pull", 20)]
+    tel.ecrire(claviers.VERIFIER)
+    assert ["Pull" in m.texte for m in photos(tel, avant)] == [True, False]
+    assert "dont 1 nouvelle" in tel.dernier.texte
+    # Sans demande, rien n'est renvoyé.
+    avant = tel.dernier.id
+    tel.veilleur.passe_complete()
+    assert tel.dernier.id == avant
+
+
+def test_voir_les_annonces_par_lots(tel, alerte):
+    tel.annonces = [annonce(i, f"Pull {i}", prix=70 + i) for i in range(10, 17)]  # 80 € maximum
+    tel.ecrire(claviers.LISTE)
+    tel.toucher("Barbour")
+    avant = tel.dernier.id
+    tel.toucher("Voir les annonces")
+    assert len(photos(tel, avant)) == 5 and "encore 2" in tel.dernier.texte
+    avant = tel.dernier.id
+    tel.toucher("suivantes")
+    assert len(photos(tel, avant)) == 2 and "C'est tout" in tel.dernier.texte
+    assert "au-dessus de ton maximum" in photos(tel)[-1].texte
+
+
+def test_annonce_hors_budget_montree_puis_en_baisse(tel, alerte):
+    tel.annonces = [annonce(5, "Pull", 95)]
+    tel.ecrire(claviers.VERIFIER)
+    montree = photos(tel)[-1]
+    assert "au-dessus" in montree.texte
+    tel.veilleur.passe_complete()
+    tel.toucher("Ignorer", montree)
+    tel.toucher("Annuler", tel.ecran[montree.id])
+    assert "95 €" in tel.ecran[montree.id].texte  # le texte d'origine est bien remis
+    tel.annonces = [annonce(5, "Pull", 70)]
+    avant = tel.dernier.id
+    tel.veilleur.passe_complete()
+    assert len(photos(tel, avant)) == 1
 
 
 def test_autre_taille(tel, alerte):

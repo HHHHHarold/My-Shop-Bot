@@ -35,6 +35,7 @@ class Bilan:
     candidates: list[tuple[Annonce, Evaluation | None]] = field(default_factory=list)
     ecartees: int = 0  # ignorées par toi, ou contraires à ce que tu as dit en ignorant
     envoyees: int = 0
+    ids_envoyes: set[int] = field(default_factory=set)
     deja_envoyees: int = 0
     erreur: ErreurCollecte | None = None  # dernière requête restée sans réponse
 
@@ -56,15 +57,18 @@ def _lire_pages(client, texte: str, nombre: int, pages: int
     return list(annonces.values()), None
 
 
-def envoyer_alerte(c, base: Base, ev: Evaluation, recherche: Recherche) -> bool:
-    """Envoie une annonce avec ses boutons. En cas d'échec, elle sera retentée plus tard."""
+def envoyer_alerte(c, base: Base, ev: Evaluation, recherche: Recherche,
+                   envoyee: bool = True) -> bool:
+    """Envoie une annonce avec ses boutons. En cas d'échec, elle sera retentée plus tard.
+
+    envoyee=False : montrée à ta demande, elle pourra encore faire l'objet d'une alerte."""
     a = ev.annonce
     texte = formater(ev, recherche.profil)
     connue = base.annonce(a.id)
     clavier = claviers.alerte(a.id, favori=bool(connue and connue["avis"] == "oui"))
     if not envoyer(c.telegram_token, c.telegram_chat_id, texte, a.photo, clavier):
         return False
-    base.enregistrer(a, recherche, ev, envoyee=True, message=texte)
+    base.enregistrer(a, recherche, ev, envoyee=envoyee, message=texte)
     return True
 
 
@@ -115,7 +119,9 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
             if essai:
                 print(formater(ev, recherche.profil), "\n" + "-" * 40)
                 continue
-            bilan.envoyees += envoyer_alerte(c, base, ev, recherche)
+            if envoyer_alerte(c, base, ev, recherche):
+                bilan.envoyees += 1
+                bilan.ids_envoyes.add(a.id)
         if isinstance(erreur, VintedInjoignable):
             break
     return bilan

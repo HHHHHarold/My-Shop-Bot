@@ -13,13 +13,15 @@ import re
 import subprocess
 import threading
 import time
+from itertools import zip_longest
 
 from . import claviers
 from . import config as cfg
-from .bilan import alerte_panne, autre_taille, bilan_general, meilleures, premier_bilan
+from .bilan import alerte_panne, autre_taille, bilan_general, meilleures, premier_bilan, suite
 from .claviers import Reponse
 from .collecte import ClientVinted, VintedInjoignable
-from .conversation import MAINTENANT, MISE_A_JOUR, AutreTaille, Conversation
+from .conversation import (MAINTENANT, MISE_A_JOUR, AutreTaille, Conversation, VoirAnnonces,
+                           resume)
 from .db import Base
 from .main import envoyer_alerte, passe, traiter
 from .scoring import sans_marche
@@ -36,6 +38,8 @@ COMMANDES = [
 ]
 BOUTON_INCONNU = "Ce bouton ne marche plus. Sers-toi du menu en bas."
 
+ANNONCES_MONTREES = 3  # après « Vérifier maintenant » ou « Autre taille »
+ANNONCES_PAR_LOT = 5   # après « Voir les annonces »
 PAGES_PREMIERE_FOIS = 3  # une nouvelle recherche remonte plus loin que les nouveautés
 ATTENTE_PANNE_MIN = 30 * 60
 ATTENTE_PANNE_MAX = 4 * 3600
@@ -98,6 +102,49 @@ class Veilleur:
                 self.base.ecrire("panne_vinted", "0")
                 dire(self.c, "🟢 Vinted répond à nouveau, je reprends la surveillance.")
 
+    def montrer(self, recherche, choix: list) -> int:
+        """Envoie ces annonces avec leurs boutons, même déjà envoyées. Renvoie leur nombre."""
+        montrees = 0
+        for a, ev in choix:
+            ev = ev or sans_marche(a, self.c.reglages)
+            hors_budget = recherche.prix_max and a.prix > recherche.prix_max
+            if hors_budget:
+                ev.raisons = [f"au-dessus de ton maximum de {recherche.prix_max:.0f} €"]
+            # Hors budget ou trop ordinaire pour une alerte : si son prix baisse, on préviendra.
+            alerte = self.base.deja_envoyee(a.id) or (bool(recherche.prix_max or ev.raisons)
+                                                      and not hors_budget)
+            montrees += envoyer_alerte(self.c, self.base, ev, recherche, envoyee=alerte)
+        return montrees
+
+    def montrer_meilleures(self, bilans: list) -> int:
+        """Les annonces les plus intéressantes, en alternant les recherches, sans répéter
+        celles que la vérification vient d'envoyer."""
+        files = [[(b.recherche, x) for x in meilleures(b, None) if x[0].id not in b.ids_envoyes]
+                 for b in bilans]
+        choix, vues = [], set().union(*(b.ids_envoyes for b in bilans))
+        for rang in zip_longest(*files):
+            for r, x in filter(None, rang):
+                if x[0].id not in vues:
+                    vues.add(x[0].id)
+                    choix.append((r, x))
+        return sum(self.montrer(r, [x]) for r, x in choix[:ANNONCES_MONTREES])
+
+    def voir_annonces(self, demande: VoirAnnonces):
+        try:
+            r, debut = demande.recherche, demande.depart
+            bilan = traiter(self.c, self.base, self.client, r, pages=PAGES_PREMIERE_FOIS,
+                            alerter=False)
+            fin = debut + ANNONCES_PAR_LOT
+            montrees = self.montrer(r, meilleures(bilan, None)[debut:fin])
+            suivantes = [claviers.bouton("👀 Voir les suivantes", f"r:annonces:{r.id}:{fin}")]
+            dire(self.c, suite(bilan, debut, montrees), claviers.lignes(
+                suivantes if len(bilan.candidates) > fin else [],
+                [claviers.bouton("⚙️ Régler cette recherche", f"r:voir:{r.id}")]))
+            self._noter(bilan.erreur, deja_dit=True)
+        except Exception:
+            log.exception("Erreur en montrant les annonces")
+            dire(self.c, "Oups, je n'ai pas pu lire les annonces. Réessaie dans un moment.")
+
     def passe_complete(self, demandee: bool = False):
         """Vérifie toutes les recherches. Demandée par /maintenant, elle répond toujours."""
         if self.base.lire("pause") == "1" and not demandee:
@@ -106,7 +153,11 @@ class Veilleur:
             bilans = passe(self.c, self.base, self.client,
                            self.c.recherches + self.base.recherches())
             if demandee:
-                dire(self.c, bilan_general(bilans))
+                montrees = self.montrer_meilleures(bilans)
+                boutons = [[claviers.bouton(f"👀 {resume(b.recherche)}",
+                                            f"r:annonces:{b.recherche.id}")]
+                           for b in bilans if b.recherche.id and b.candidates]
+                dire(self.c, bilan_general(bilans, montrees), claviers.lignes(*boutons[:20]))
             if bilans:
                 self._noter(bilans[-1].erreur, deja_dit=demandee)
         except Exception:
@@ -118,7 +169,8 @@ class Veilleur:
         """Lance une recherche tout juste créée et raconte le résultat."""
         try:
             bilan = traiter(self.c, self.base, self.client, recherche, pages=PAGES_PREMIERE_FOIS)
-            dire(self.c, premier_bilan(bilan), claviers.regler(recherche.id))
+            dire(self.c, premier_bilan(bilan),
+                 claviers.regler(recherche.id, annonces=bool(bilan.candidates)))
             self._noter(bilan.erreur, deja_dit=True)
         except Exception:
             log.exception("Erreur pendant la première recherche")
@@ -132,9 +184,7 @@ class Veilleur:
             r = demande.recherche
             bilan = traiter(self.c, self.base, self.client, r, pages=PAGES_PREMIERE_FOIS,
                             alerter=False)
-            montrees = sum(envoyer_alerte(self.c, self.base,
-                                          ev or sans_marche(a, self.c.reglages), r)
-                           for a, ev in meilleures(bilan))
+            montrees = self.montrer(r, meilleures(bilan, ANNONCES_MONTREES))
             dire(self.c, autre_taille(bilan, montrees), claviers.lignes([claviers.bouton(
                 "🔔 Surveiller aussi cette taille",
                 f"a:suivre:{demande.annonce_id}:{r.tailles[0]}")]))
@@ -161,6 +211,8 @@ def boucle_vinted(c, demandes: queue.Queue):
             derniere = time.monotonic()
         elif isinstance(demande, AutreTaille):
             veilleur.autre_taille(demande)
+        elif isinstance(demande, VoirAnnonces):
+            veilleur.voir_annonces(demande)
         else:
             veilleur.premiere_fois(demande)
 
