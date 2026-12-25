@@ -69,8 +69,9 @@ def alerte(annonce_id: int, favori: bool = False) -> dict:
          bouton("📏 Autre taille", f"a:taille:{annonce_id}")])
 
 
-def regler(rid: int) -> dict:
-    return lignes([bouton("⚙️ Régler cette recherche", f"r:voir:{rid}")])
+def regler(rid: int, annonces: bool = False) -> dict:
+    return lignes([bouton("👀 Voir les annonces", f"r:annonces:{rid}")] if annonces else [],
+                  [bouton("⚙️ Régler cette recherche", f"r:voir:{rid}")])
 
 
 # --- tailles

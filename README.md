@@ -90,6 +90,8 @@ Sous chaque annonce :
 
 On peut aussi écrire directement `Barbour Beaufort 50 max 80 pour Louise`, ou utiliser `/cherche`, `/liste`, `/favoris`, `/maintenant`, `/pause`, `/reprise`.
 
+« ⚡ Vérifier maintenant » montre les 3 annonces les plus intéressantes du moment, même déjà envoyées. « 👀 Voir les annonces », dans chaque recherche, montre toutes celles à ta taille. Les alertes automatiques, elles, ne concernent que les nouveautés.
+
 Juste après une nouvelle recherche, le bot regarde Vinted et répond : les 3 meilleures annonces du moment, ou la raison pour laquelle il n'y a rien.
 
 Une annonce n'est signalée que si tous les mots cherchés sont dans sa marque ou son titre, à la bonne taille, au bon état et sous ton prix maximum. Sans prix maximum, seules les vraies bonnes affaires passent.

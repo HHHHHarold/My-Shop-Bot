@@ -18,10 +18,12 @@ def _pluriel(n: int, mot: str = "annonce") -> str:
     return f"{n} {mot}{'s' if n > 1 else ''}"
 
 
-def meilleures(b: Bilan, nombre: int = 3) -> list:
-    """Les plus avantageuses d'abord ; sans prix habituel connu, les moins chères ensuite."""
-    return sorted(b.candidates,
-                  key=lambda x: (x[1] is None, -x[1].score if x[1] else 0, x[0].prix))[:nombre]
+def meilleures(b: Bilan, nombre: int | None = 3) -> list:
+    """Celles dans ton budget, puis les plus avantageuses ; sans prix habituel connu,
+    les moins chères."""
+    maximum = b.recherche.prix_max or float("inf")
+    return sorted(b.candidates, key=lambda x: (x[0].prix > maximum, x[1] is None,
+                                               -x[1].score if x[1] else 0, x[0].prix))[:nombre]
 
 
 def autre_taille(b: Bilan, montrees: int) -> str:
@@ -100,25 +102,39 @@ def premier_bilan(b: Bilan) -> str:
         f"voulu. {constat}", "", f"{titre} :", *(_ligne(a, ev) for a, ev in choix)])
 
 
-def bilan_general(bilans: list[Bilan]) -> str:
-    """Réponse à /maintenant : une ligne par recherche."""
+def bilan_general(bilans: list[Bilan], montrees: int = 0) -> str:
+    """Réponse à « Vérifier maintenant » : une ligne par recherche."""
     if not bilans:
         return f"Aucune recherche pour l'instant. Touche « {NOUVELLE} » pour en créer une."
     if all(b.erreur and not b.lues for b in bilans):
         return alerte_panne(bilans[-1].erreur)
-    lignes = ["✅ Vérification terminée :"]
-    for b in bilans:
+    texte = "✅ J'ai regardé Vinted."
+    if montrees:
+        texte += (" 👆 Voici la plus intéressante en ce moment." if montrees == 1 else
+                  f" 👆 Voici les {montrees} plus intéressantes en ce moment.")
+    for i, b in enumerate(bilans):
         if b.erreur and not b.lues:
             etat = "⚠️ Vinted ne répond pas"
+        elif b.candidates:
+            nouvelles = f", dont {_pluriel(b.envoyees, 'nouvelle')}" if b.envoyees else ""
+            etat = f"{_pluriel(len(b.candidates))} pour toi{nouvelles}"
         else:
-            etat = (f"{_pluriel(len(b.correspondent))}, dont {len(b.candidates)} à ta taille "
-                    f"et dans l'état voulu, {_pluriel(b.envoyees, 'nouvelle')} "
-                    f"alerte{'s' if b.envoyees > 1 else ''}")
-        numero = f"{b.recherche.id} · " if b.recherche.id else ""
-        lignes.append(f"{numero}{decrire(b.recherche)}\n   → {etat}")
-    texte = lignes[0]
-    for i, ligne in enumerate(lignes[1:], 1):
+            etat = "rien à ta taille et dans l'état voulu pour l'instant"
+        ligne = f"\n\n{decrire(b.recherche)}\n→ {etat}"
         if len(texte) + len(ligne) > 3500:  # Telegram refuse au-delà de 4096 caractères
-            return f"{texte}\n… et {len(lignes) - i} autres"
-        texte += "\n" + ligne
+            return f"{texte}\n\n… et {len(bilans) - i} autres"
+        texte += ligne
     return texte
+
+
+def suite(b: Bilan, depart: int, montrees: int) -> str:
+    """Conclusion affichée après « Voir les annonces »."""
+    if b.erreur and not b.lues:
+        return f"⚠️ {_raison(b.erreur)} Réessaie un peu plus tard."
+    if not montrees:
+        return ("C'est tout, il n'y en a pas d'autre pour l'instant." if depart else
+                "🤷 Rien à ta taille et dans l'état voulu pour l'instant. "
+                "Je te préviens dès qu'il y en a une.")
+    reste = len(b.candidates) - depart - montrees
+    return f"👆 {decrire(b.recherche)}\n" + (
+        f"Il y en a encore {reste}." if reste > 0 else "C'est tout pour l'instant.")

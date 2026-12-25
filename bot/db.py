@@ -54,9 +54,12 @@ class Base:
             "vue_le": datetime.now(timezone.utc).isoformat(), "recherche_id": recherche.id,
             "recherche_texte": recherche.texte, "vendeur": annonce.vendeur, "message": message}
         # Sur une annonce déjà connue, ton avis (favori, ignorée) est conservé.
+        # Le texte déjà affiché aussi : « Annuler » en a besoin pour le remettre.
+        maj = {k: f"excluded.{k}" for k in valeurs}
+        maj["message"] = "COALESCE(NULLIF(excluded.message, ''), message)"
         self.cx.execute(
             f"INSERT INTO annonces ({', '.join(valeurs)}) VALUES ({', '.join('?' * len(valeurs))})"
-            f" ON CONFLICT(id) DO UPDATE SET {', '.join(f'{k} = excluded.{k}' for k in valeurs)}",
+            f" ON CONFLICT(id) DO UPDATE SET {', '.join(f'{k} = {v}' for k, v in maj.items())}",
             tuple(valeurs.values()))
         self.cx.commit()
 
