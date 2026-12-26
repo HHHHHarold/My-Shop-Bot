@@ -188,10 +188,6 @@ class Base:
         ligne = self.cx.execute("SELECT valeur FROM reglages WHERE cle = ?", (cle,)).fetchone()
         return ligne[0] if ligne else defaut
 
-    def collecte_active(self) -> bool:
-        """Lecture automatique de Vinted : coupée tant que tu ne l'as pas rallumée."""
-        return self.lire("collecte", "0") == "1"
-
     def ecrire(self, cle: str, valeur: str):
         self.cx.execute("INSERT OR REPLACE INTO reglages (cle, valeur) VALUES (?, ?)",
                         (cle, valeur))

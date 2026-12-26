@@ -34,7 +34,6 @@ class Telephone:
         self.c = SimpleNamespace(reglages={}, etats_bonus={}, telegram_token="t",
                                  telegram_chat_id="1", recherches=[])
         self.base = Base(str(tmp_path / "t.db"))
-        self.base.ecrire("collecte", "1")
         self.conv = Conversation(self.base, mise_a_jour=True)
         self.ecran, self.bulle, self.annonces, self.habituel = {}, None, [], 120
         monkeypatch.setattr(serveur, "appeler", self.appeler)
@@ -344,7 +343,6 @@ def test_mise_a_jour_accuse_reception_avant_de_s_arreter(tmp_path, monkeypatch):
     monkeypatch.setattr(serveur.cfg, "charger", lambda: c)
     monkeypatch.setattr(serveur, "boucle_vinted", lambda *a: None)
     monkeypatch.setenv("BOT_FICHIER_RELANCE", str(relance))
-    monkeypatch.setenv("RADAR", "non")
     serveur.main()
     assert relance.exists()
     assert appels[-1] == ("getUpdates", {"timeout": 0, "offset": 8})

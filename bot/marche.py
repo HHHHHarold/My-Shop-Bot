@@ -14,6 +14,7 @@ from statistics import median, quantiles
 
 from .apprentissage import mots_distinctifs
 from .collecte import ErreurCollecte
+from .confiance import a_part
 from .requete import TYPES
 from .scoring import ORDRE_ETATS, contient_mot, normaliser
 
@@ -134,7 +135,8 @@ def fiabiliser(annonce, groupe: list, minimum: int) -> list:
     par_vendeur: Counter = Counter()
     gardees = []
     for a in groupe:
-        if a.id == annonce.id or a.prix <= 0 or bool(RE_ENFANT.search(a.taille)) != enfant:
+        if a.id == annonce.id or a.prix <= 0 or bool(RE_ENFANT.search(a.taille)) != enfant \
+                or a_part(a.titre):
             continue
         if a.vendeur_id:
             par_vendeur[a.vendeur_id] += 1
@@ -172,7 +174,7 @@ class Marche:
     def comparables(self, annonce, variante, lues: list) -> tuple[list, str]:
         """Renvoie les annonces semblables et leur description, ou ([], "") dans le doute."""
         marque = normaliser(annonce.marque)
-        if not marque:
+        if not marque or a_part(annonce.titre):
             return [], ""
         meme_marque = [a for a in lues if normaliser(a.marque) == marque]
         nom = type_article(annonce.titre, annonce.marque)
