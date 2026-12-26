@@ -137,6 +137,17 @@ Un prix bas n'est jamais un indice. Les trois derniers indices ne comptent plus 
 
 Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tailles ou les seuils. 
 
+## Site « Ma Veille »
+
+Le bot peut aussi alimenter le site, avec les mêmes règles que sur Telegram. Ajoute deux lignes dans `.env`, puis relance le bot :
+
+```
+SITE_URL=https://adresse-du-site
+CLE_BOT=la-meme-cle-que-le-secret-CLE_BOT-du-site
+```
+
+La clé fait au moins 24 caractères et ne se partage jamais. À chaque passage, le bot lit les recherches des utilisateurs du site et y dépose leurs bonnes affaires. Entre deux passages, il regarde toutes les 30 secondes si quelqu'un a demandé une vérification, d'autres annonces ou une autre taille. Les recherches et favoris du site et ceux de Telegram restent séparés. Sans ces deux lignes, rien ne change.
+
 ## Pour les curieux
 
 | Fichier | Rôle |
@@ -153,6 +164,7 @@ Ouvre `config.yaml` avec le Bloc-notes pour ajouter des marques, changer des tai
 | `bot/apprentissage.py` | règles retenues quand tu ignores une annonce |
 | `bot/requete.py` | comprend le texte d'une recherche (type de vêtement, fautes) |
 | `bot/bilan.py` | messages de résultat après /cherche et /maintenant |
+| `bot/site.py` | liaison avec le site « Ma Veille » |
 | `bot/serveur.py` | version toujours allumée pour le serveur |
 | `deploy/lancer-mac.sh` | lancement et mise à jour sur Mac |
 | `deploy/installer.sh` | installation et mise à jour du serveur en une ligne |

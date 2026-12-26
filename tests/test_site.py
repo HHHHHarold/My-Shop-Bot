@@ -1,0 +1,224 @@
+"""Liaison avec le site : aucun appel réseau, le site et Vinted sont simulés."""
+from types import SimpleNamespace
+
+import pytest
+
+from bot import serveur
+from bot.collecte import Annonce, VintedBloque
+from bot.confiance import Vendeur
+from bot.db import Base
+from bot.site import ClientSite, Site, en_clair
+
+REGLAGES = {"min_comparables": 5, "seuil_remise": 0.30}
+
+
+def annonce(i, prix, titre="Veste Beaufort", taille="M", vendeur="v", etat="Très bon état"):
+    return Annonce(i, titre, "Barbour", taille, etat, prix, prix + 1, "EUR",
+                   f"https://www.vinted.fr/items/{i}", f"https://images1.vinted.net/{i}.jpg",
+                   f"{vendeur}{i}", i)
+
+
+MARCHE = [annonce(i, 100 + i % 3) for i in range(1, 13)]
+
+
+class FauxVinted:
+    def __init__(self, annonces, panne=False):
+        self.annonces, self.panne, self.lectures = annonces, panne, []
+
+    def rechercher(self, texte, nombre=48, page=1):
+        self.lectures.append((texte, page))
+        if self.panne:
+            raise VintedBloque("403")
+        return self.annonces if page == 1 else []
+
+    def vendeur(self, vid):
+        return {"feedback_count": 20, "feedback_reputation": 0.98}
+
+    def page(self, url):
+        return ""
+
+
+class FauxSite:
+    def __init__(self, recherches, demandes=(), utilisateurs=None, ignorees=()):
+        self.etat = {"recherches": recherches, "demandes": list(demandes),
+                     "ignorees": list(ignorees), "utilisateurs": utilisateurs or [
+                         {"id": "u1", "pause": False, "anti_arnaques": True,
+                          "vendeurs_masques": []}]}
+        self.recus, self.muet = [], False
+
+    def echanger(self, **corps):
+        if corps == {"leger": True}:
+            return {"demandes": self.etat["demandes"]}
+        if not corps:
+            return self.etat
+        if self.muet:
+            return None
+        self.recus.append(corps)
+        return {**self.etat, "refusees": []}
+
+
+def recherche(**k):
+    return {"id": "r1", "utilisateur": "u1", "texte": "Barbour Beaufort", "tailles": ["M"],
+            "prix_max": None, "etat_min": "", "plafond": None, "mots_exclus": [],
+            "active": True, **k}
+
+
+def demande(genre, **k):
+    return {"id": "d1", "utilisateur": "u1", "genre": genre, "recherche_id": "r1",
+            "offre_id": None, "taille": None, **k}
+
+
+@pytest.fixture
+def monter(tmp_path, monkeypatch):
+    dits = []
+    monkeypatch.setattr(serveur, "dire", lambda c, texte, *a, **k: dits.append(texte))
+
+    def _monter(faux_site, annonces=(), panne=False):
+        c = SimpleNamespace(reglages=REGLAGES, etats_bonus={})
+        base = Base(str(tmp_path / "t.db"))
+        vinted = FauxVinted([*annonces, *MARCHE], panne)
+        site = Site(serveur.Veilleur(c, base, vinted), faux_site)
+        return SimpleNamespace(site=site, base=base, vinted=vinted, dits=dits)
+    return _monter
+
+
+def test_un_passage_depose_les_bonnes_affaires_sans_toucher_a_telegram(monter):
+    fs = FauxSite([recherche()])
+    m = monter(fs, [annonce(50, 40), annonce(51, 95)])
+    m.site.passer()
+    (envoi,) = fs.recus
+    (offre,) = envoi["offres"]
+    assert (offre["vinted_id"], offre["genre"], offre["prix"]) == ("50", "affaire", 40)
+    assert offre["prix_habituel"] > 90 and offre["nb_comparables"] >= 5
+    assert (offre["vendeur_avis"], round(offre["vendeur_note"], 1)) == (20, 4.9)
+    assert offre["photos"] == ["https://images1.vinted.net/50.jpg"]
+    assert "_cle" not in offre and envoi["passage"] and envoi["vinted_ok"]
+    assert m.base.annonce(50) is None and m.dits == []
+
+
+def test_une_offre_n_est_renvoyee_que_si_elle_change_ou_si_l_envoi_a_echoue(monter):
+    fs = FauxSite([recherche()])
+    m = monter(fs, [annonce(50, 40)])
+    fs.muet = True
+    m.site.passer()
+    fs.muet = False
+    m.site.passer()
+    m.site.passer()
+    assert [len(e["offres"]) for e in fs.recus] == [1, 0]
+    m.vinted.annonces[0] = annonce(50, 35)
+    m.site.passer()
+    assert [o["prix"] for o in fs.recus[-1]["offres"]] == [35]
+
+
+def test_les_choix_de_chacun_restent_a_lui(monter):
+    deux = [{"id": u, "pause": False, "anti_arnaques": True,
+             "vendeurs_masques": ["v51"] if u == "u1" else []} for u in ("u1", "u2")]
+    fs = FauxSite([recherche(), recherche(id="r2", utilisateur="u2")], utilisateurs=deux,
+                  ignorees=[{"utilisateur": "u1", "vinted_id": "50", "vendeur": "v50",
+                             "titre": "Veste Beaufort"}])
+    m = monter(fs, [annonce(50, 40), annonce(51, 41)])
+    m.site.passer()
+    vues = {(o["recherche_id"], o["vinted_id"]) for o in fs.recus[0]["offres"]}
+    assert vues == {("r2", "50"), ("r2", "51")}
+    assert len(m.vinted.lectures) == len(set(m.vinted.lectures))  # rien n'est lu deux fois
+
+
+@pytest.mark.parametrize("regle", [{"plafond": 39}, {"mots_exclus": ["oversize"]},
+                                   {"prix_max": 30}, {"etat_min": "Neuf sans étiquette"},
+                                   {"active": False}])
+def test_les_regles_de_la_recherche_sont_respectees(monter, regle):
+    fs = FauxSite([recherche(**regle)])
+    monter(fs, [annonce(50, 40, "Veste Beaufort oversize")]).site.passer()
+    assert fs.recus[0]["offres"] == []
+
+
+def test_pause(monter):
+    fs = FauxSite([recherche()], utilisateurs=[{"id": "u1", "pause": True}])
+    m = monter(fs, [annonce(50, 40)])
+    m.site.passer()
+    assert fs.recus[0]["offres"] == [] and m.vinted.lectures == []
+
+
+def test_anti_arnaques_actif_ou_non(monter, monkeypatch):
+    monkeypatch.setattr("bot.confiance.lire_profil", lambda d: Vendeur(9, 2.0))
+    fs = FauxSite([recherche()])
+    m = monter(fs, [annonce(50, 40)])
+    m.site.passer()
+    assert fs.recus[0]["offres"] == []
+    assert fs.recus[0]["ecartees"][0]["raisons"] == ["vendeur très mal noté"]
+    fs.etat["utilisateurs"][0]["anti_arnaques"] = False
+    m.site.passer()
+    assert len(fs.recus[1]["offres"]) == 1 and fs.recus[1]["ecartees"] == []
+    assert m.base.ecartees() == []
+
+
+def test_nouvelle_recherche(monter):
+    fs = FauxSite([recherche()], [demande("premiere")])
+    monter(fs, [annonce(50, 40)]).site.repondre()
+    (envoi,) = fs.recus
+    message = envoi["reponses"][0]["message"]
+    assert envoi["reponses"][0]["statut"] == "faite" and "1 bonne affaire" in message
+    assert "<" not in message and "Recherche n°" not in message
+    assert envoi["bilans"] == [{"recherche_id": "r1", "message": message}]
+
+
+def test_autres_annonces_puis_les_suivantes(monter):
+    fs = FauxSite([recherche()], [demande("autres")])
+    m = monter(fs)
+    m.site.repondre()
+    premiers = fs.recus[0]["offres"]
+    assert len(premiers) == 8 and {o["genre"] for o in premiers} == {"autre"}
+    fs.etat["demandes"] = [demande("autres", id="d2")]
+    m.site.repondre()
+    suivants = fs.recus[1]["offres"]
+    assert len(suivants) == 4
+    assert not {o["vinted_id"] for o in premiers} & {o["vinted_id"] for o in suivants}
+    assert "C'est tout" in fs.recus[1]["reponses"][0]["message"]
+
+
+def test_autre_taille(monter):
+    fs = FauxSite([recherche(texte="Barbour")],
+                  [demande("autre_taille", taille="L", marque="Barbour", titre="Veste Beaufort")])
+    m = monter(fs, [annonce(50, 40, taille="L"), annonce(51, 40)])
+    m.site.repondre()
+    (offre,) = fs.recus[0]["offres"]
+    assert (offre["vinted_id"], offre["genre"], offre["demande_id"]) == ("50", "autre", "d1")
+    assert m.vinted.lectures[0][0] == "veste Barbour"  # marque seule : le type est précisé
+
+
+def test_verifier_maintenant(monter):
+    fs = FauxSite([recherche()], [demande("verifier", recherche_id=None)])
+    monter(fs, [annonce(50, 40)]).site.repondre()
+    assert fs.recus[0]["reponses"][0]["message"].startswith("1 bonne affaire")
+    assert len(fs.recus[0]["offres"]) == 1
+
+
+def test_vinted_en_panne_on_previent_et_on_n_insiste_pas(monter):
+    fs = FauxSite([recherche()], [demande("verifier", recherche_id=None)])
+    m = monter(fs, panne=True)
+    m.site.passer()
+    assert fs.recus[0]["vinted_ok"] is False and fs.recus[0]["passage"] is False
+    lectures = len(m.vinted.lectures)
+    m.site.repondre()
+    assert fs.recus[1]["reponses"][0]["statut"] == "echec"
+    assert len(m.vinted.lectures) == lectures
+
+
+def test_une_reponse_perdue_n_est_pas_recalculee_en_boucle(monter):
+    fs = FauxSite([recherche()], [demande("annonces")])
+    m = monter(fs, [annonce(50, 40)])
+    fs.muet = True
+    m.site.repondre()
+    lectures = len(m.vinted.lectures)
+    m.site.repondre()
+    assert len(m.vinted.lectures) == lectures
+
+
+def test_la_cle_ne_part_qu_en_https():
+    with pytest.raises(ValueError):
+        ClientSite("http://site", "cle")
+    assert serveur.relier_site(SimpleNamespace(), None) is None
+
+
+def test_en_clair():
+    assert en_clair("Recherche n° 7 : <b>rien</b> &amp; plus") == "Rien & plus"
