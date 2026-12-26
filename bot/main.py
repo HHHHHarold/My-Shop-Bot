@@ -9,7 +9,6 @@ Usage :
 """
 import argparse
 import logging
-import os
 from dataclasses import dataclass, field
 
 from . import claviers
@@ -172,10 +171,7 @@ def passe(c, base: Base, client: ClientVinted, recherches: list,
 def lancer(limite: int | None = None, essai: bool = False) -> list[Bilan]:
     c = cfg.charger()
     base = Base(c.db_path)
-    if not base.collecte_active():
-        log.info("Lecture de Vinted coupée : rallume-la sur Telegram avec /collecte")
-        return []
-    client = ClientVinted(c.domaine, c.reglages.get("pause_entre_requetes_s", 6), base.collecte_active)
+    client = ClientVinted(c.domaine, c.reglages.get("pause_entre_requetes_s", 6))
     recherches = c.recherches + base.recherches()
     if not recherches:
         log.info("Aucune recherche : crée-en une sur Telegram avec /cherche")
@@ -192,12 +188,8 @@ def main():
     args = p.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     if args.verifier:
-        c = cfg.charger()
-        if not (os.path.exists(c.db_path) and Base(c.db_path).collecte_active()):
-            print("Lecture de Vinted coupée : rien à vérifier.")
-            return
         try:
-            annonces = ClientVinted(c.domaine, autorisee=lambda: True).rechercher("Barbour")
+            annonces = ClientVinted().rechercher("Barbour")
         except ErreurCollecte as e:
             raise SystemExit(f"Non : {e}")
         if not annonces:

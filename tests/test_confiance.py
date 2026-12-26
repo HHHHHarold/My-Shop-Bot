@@ -86,6 +86,8 @@ def test_lire_page():
     ("Contactez-moi sur WhatsApp", 3), ("écris moi au 06 12 34 56 78", 3),
     ("infos : jean.dupont@gmail.com", 3), ("Paiement par PayPal entre proches", 3),
     ("Sac qualité miroir", 3), ("article non authentique", 3),
+    ("Réplique très fidèle", 3), ("Vendu pour pièces, fermeture cassée", 3),
+    ("Une couture à réparer", 2), ("Rien à réparer", 0), ("Ce n'est pas une réplique", 0),
     ("photos non contractuelles", 2), ("Remise en main propre uniquement", 1),
 ])
 def test_indices_texte(texte, points):
@@ -144,7 +146,7 @@ def test_montage(nombre, taille):
 
 def test_photos_lues_seulement_chez_vinted():
     with pytest.raises(ErreurCollecte):
-        ClientVinted(autorisee=lambda: True).image("https://exemple.fr/a.jpg")
+        ClientVinted().image("https://exemple.fr/a.jpg")
 
 
 def test_les_pages_sont_lues_une_seule_fois(tel):
@@ -226,7 +228,7 @@ def test_client_profil_refuse_sans_bloquer_le_catalogue():
         code = 403 if "/users/" in url else 200
         return SimpleNamespace(status_code=code, headers={}, url=url, text="",
                                json=lambda: {"items": []})
-    client = ClientVinted(pause_s=0, autorisee=lambda: True)
+    client = ClientVinted(pause_s=0)
     client.session = SimpleNamespace(get=get)
     for _ in range(2):
         with pytest.raises(ErreurCollecte) as e:

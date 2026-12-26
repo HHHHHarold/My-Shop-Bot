@@ -105,37 +105,3 @@ def appeler(token: str, methode: str, delai: int = 20, **donnees) -> dict | None
         log.error("Telegram %s refusé : %s", methode, str(rep)[:200].replace(token, "***"))
         return None
     return rep.get("result")
-
-
-def envoyer_suivi(token: str, chat_id: str, texte: str, clavier: dict | None = None
-                  ) -> tuple[str, str, int]:
-    """Envoi en texte simple dont on veut connaître le sort exact, pour la file du radar.
-
-    Renvoie (état, détail, secondes à attendre). « ambigu » : le message est peut-être arrivé."""
-    donnees = {"chat_id": chat_id, "text": texte[:4096], "link_preview_options": {"is_disabled": True}}
-    if clavier:
-        donnees["reply_markup"] = clavier
-    try:
-        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage", json=donnees, timeout=20)
-    except (requests.exceptions.ConnectTimeout, requests.exceptions.SSLError) as e:
-        return "reessayer", type(e).__name__, 0
-    except requests.exceptions.ConnectionError as e:
-        # Connexion jamais établie : rien n'est parti. Coupure ensuite : on ne sait pas.
-        jamais = any(x in repr(e) for x in ("NewConnectionError", "NameResolutionError"))
-        return ("reessayer" if jamais else "ambigu"), type(e).__name__, 0
-    except requests.exceptions.RequestException as e:
-        return "ambigu", type(e).__name__, 0
-    try:
-        rep = r.json()
-    except ValueError:
-        rep = {}
-    if not isinstance(rep, dict):
-        rep = {}
-    if r.status_code == 200 and rep.get("ok") is True:
-        return "ok", "", 0
-    if r.status_code == 429:
-        attendre = (rep.get("parameters") or {}).get("retry_after", 30)
-        return "reessayer", "Telegram demande de ralentir", min(int(attendre), 3600)
-    if 400 <= r.status_code < 500:
-        return "refus", f"Refus de Telegram ({r.status_code})", 0
-    return "ambigu", f"Réponse {r.status_code} de Telegram", 0
