@@ -18,13 +18,13 @@ def test_bonne_affaire_detectee():
     assert ev.remise == 0.5
     assert ev.marge_revente == 100 - (51 + 5)
     assert ev.offre_conseillee == 42
-    assert ev.interessante and len(ev.raisons) == 2
+    assert ev.bonne_affaire and ev.revente
 
 
 def test_prix_normal_ignore():
     comp = [annonce(i, 100) for i in range(1, 7)]
     ev = evaluer(annonce(99, 95), comp, REGLAGES, {})
-    assert not ev.interessante
+    assert not ev.bonne_affaire
 
 
 def test_pas_assez_de_comparables():

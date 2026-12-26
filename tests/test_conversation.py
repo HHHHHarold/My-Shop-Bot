@@ -2,7 +2,7 @@ from bot import claviers
 from bot.collecte import Annonce
 from bot.conversation import Conversation, lire_rapide, lire_tailles
 from bot.db import Base
-from bot.scoring import correspond, decider, etat_suffisant
+from bot.scoring import a_signaler, correspond, etat_suffisant, evaluer
 
 REGLAGES = {"frais_port_estimes": 5.0, "remise_offre": 0.15, "seuil_remise": 0.30,
             "seuil_marge_revente": 30.0, "min_comparables": 5}
@@ -41,15 +41,23 @@ def test_etat_minimum():
     assert etat_suffisant("Bon état", "")
 
 
-def test_decider_avec_prix_max():
-    a = annonce(1, 70)
-    ev = decider(a, [a], 80, REGLAGES, {})  # pas de comparables : alerte quand même
-    assert ev and ev.raisons[0].startswith("sous ton prix max")
-    assert decider(annonce(2, 95), [], 80, REGLAGES, {}) is None
+def test_une_alerte_est_toujours_une_bonne_affaire():
+    def signalee(prix, prix_max=None, habituel=100):
+        marche = [annonce(i, habituel) for i in range(10, 20)]
+        return a_signaler(evaluer(annonce(1, prix), marche, REGLAGES, {}), prix_max)
+
+    assert signalee(60) and signalee(60, prix_max=80)
+    assert not signalee(60, prix_max=50)      # trop cher pour toi
+    assert not signalee(79, prix_max=80)      # sous le maximum, mais pas une affaire
+    assert not signalee(120, prix_max=200)    # le cas signalé : plus cher que d'habitude
+    assert signalee(300, habituel=400)        # 25 % de moins et belle marge de revente
+    assert not signalee(350, habituel=400)
+    assert not a_signaler(evaluer(annonce(1, 5), [], REGLAGES, {}), 80)  # prix habituel inconnu
 
 
 def test_dialogue_ecrit(tmp_path):
     conv = Conversation(Base(str(tmp_path / "t.db")))
+    conv.base.ecrire("collecte", "1")
     assert "marque" in conv.repondre("/cherche").texte
     assert "taille" in conv.repondre("Barbour Beaufort").texte.lower()
     assert "prix" in conv.repondre("50").texte.lower()

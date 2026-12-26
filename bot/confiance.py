@@ -5,7 +5,7 @@ montrée avec ce qui doit rendre prudent. Un prix bas n'est jamais un indice : c
 justement ce que l'on cherche.
 
 Pour ménager Vinted, le profil du vendeur n'est lu que pour les annonces sur le point d'être
-montrées, et la page de l'annonce seulement s'il reste un doute.
+montrées. La page de l'annonce, lue au même moment, donne aussi ses autres photos.
 """
 import json
 import logging
@@ -20,7 +20,7 @@ log = logging.getLogger(__name__)
 
 SEUIL = 3               # points à partir desquels une annonce est écartée
 FRAICHEUR_H = 72        # profils et pages sont relus au plus tous les trois jours
-AVIS_CONNU = 5          # à partir de là, la page de l'annonce n'est lue que s'il y a un doute
+AVIS_CONNU = 5          # à partir de là, les indices légers de la page ne comptent plus
 AVIS_POUR_NOTER = 3     # une note sur un ou deux avis ne veut rien dire
 COPIES = 3              # même article en ligne au moins trois fois
 DESCRIPTION_COURTE = 15
@@ -54,7 +54,7 @@ class Vendeur:
 @dataclass
 class Page:
     """Ce que la page d'une annonce apprend ; None quand on n'a pas su le lire."""
-    photos: int | None = None
+    photos: list[str] | None = None
     description: str | None = None
 
 
@@ -109,7 +109,9 @@ def lire_page(html: str) -> Page:
             continue
         # Seulement la galerie de l'annonce, pas les articles similaires.
         if '"gallery"' in donnees[max(0, m.start() - 60):m.start()] + donnees[fin:fin + 60]:
-            page.photos = len(photos) or None
+            adresses = [p.get("full_size_url") or p.get("url") for p in photos
+                        if isinstance(p, dict)]
+            page.photos = list(dict.fromkeys(a for a in adresses if a)) or None
             break
     return page
 
@@ -151,7 +153,7 @@ def indices_vendeur(v: Vendeur) -> list[Indice]:
 
 def indices_page(p: Page) -> list[Indice]:
     indices = indices_texte(p.description or "")
-    if p.photos == 1:
+    if p.photos and len(p.photos) == 1:
         indices.append((1, "une seule photo"))
     if p.description is not None and len(p.description.strip()) < DESCRIPTION_COURTE:
         indices.append((1, "description presque vide"))
@@ -165,7 +167,7 @@ def _points(indices: list[Indice]) -> int:
 class Confiance:
     """Juge les annonces, dans la limite d'un budget de requêtes."""
 
-    def __init__(self, base, client, budget: int = 12):
+    def __init__(self, base, client, budget: int = 16):
         self.base, self.client, self.budget = base, client, budget
         self.active = base.lire("anti_arnaques", "1") == "1"
         self.profils_en_panne = self.pages_en_panne = False
@@ -180,6 +182,8 @@ class Confiance:
                 self.copies[a.vendeur_id, normaliser(a.titre)] += 1
 
     def _indices(self, annonce, vendeur: Vendeur | None, page: list[Indice]) -> list[Indice]:
+        if vendeur and vendeur.avis >= AVIS_CONNU:
+            page = [i for i in page if i[0] > 1]
         indices = indices_texte(annonce.titre) + page
         if vendeur:
             indices += indices_vendeur(vendeur)
@@ -188,36 +192,42 @@ class Confiance:
                 indices.append((2, "même article en ligne plusieurs fois"))
         return list(dict.fromkeys(indices))
 
-    def _connu(self, annonce) -> tuple[Vendeur | None, list[Indice] | None]:
-        """Ce que l'on a déjà lu : le vendeur, et les indices de la page."""
+    def _vendeur_connu(self, annonce) -> Vendeur | None:
         v = self.base.vendeur(annonce.vendeur_id, FRAICHEUR_H) if annonce.vendeur_id else None
-        return Vendeur(*v) if v else None, self.base.page(annonce.id, FRAICHEUR_H)
+        return Vendeur(*v) if v else None
 
     def deja_suspecte(self, annonce) -> bool:
         """D'après ce que l'on sait déjà, sans rien demander à Vinted."""
         if not self.active:
             return False
-        vendeur, page = self._connu(annonce)
-        return self._conclure(annonce, self._indices(annonce, vendeur, page or []))
+        page = self.base.page(annonce.id, FRAICHEUR_H)
+        return self._conclure(annonce, self._indices(
+            annonce, self._vendeur_connu(annonce), page[0] if page else []))
 
     def verifier(self, annonce, ev: Evaluation) -> Verdict:
         """Juge l'annonce et note sur son évaluation ce qu'il faut afficher."""
+        page = self.base.page(annonce.id, FRAICHEUR_H)
+        vendeur, indices = None, []
+        if self.active:
+            vendeur = self._vendeur_connu(annonce)
+            indices = self._indices(annonce, vendeur, page[0] if page else [])
+            if vendeur is None and annonce.vendeur_id and not self.profils_en_panne \
+                    and _points(indices) < SEUIL:
+                if self.budget <= 0:
+                    return Verdict(reporte=True)
+                vendeur = self._lire_vendeur(annonce.vendeur_id)
+                indices = self._indices(annonce, vendeur, page[0] if page else [])
+            if self._conclure(annonce, indices):
+                return Verdict(suspecte=True)
+        if page is None and not self.pages_en_panne:
+            if self.budget <= 0:
+                return Verdict(reporte=True)
+            page = self._lire_page(annonce)
+        ev.photos = page[1] if page else []
         if not self.active:
             return Verdict()
-        vendeur, page = self._connu(annonce)
-        indices = self._indices(annonce, vendeur, page or [])
-        if vendeur is None and annonce.vendeur_id and not self.profils_en_panne \
-                and _points(indices) < SEUIL:
-            if self.budget <= 0:
-                return Verdict(reporte=True)
-            vendeur = self._lire_vendeur(annonce.vendeur_id)
-            indices = self._indices(annonce, vendeur, page or [])
-        doute = vendeur is not None and (vendeur.avis < AVIS_CONNU or bool(indices))
-        if doute and page is None and not self.pages_en_panne and _points(indices) < SEUIL:
-            if self.budget <= 0:
-                return Verdict(reporte=True)
-            indices = self._indices(annonce, vendeur, self._lire_page(annonce))
 
+        indices = self._indices(annonce, vendeur, page[0] if page else [])
         if self._conclure(annonce, indices):
             return Verdict(suspecte=True)
         if vendeur is None:
@@ -225,7 +235,7 @@ class Confiance:
         elif vendeur.note is None:
             ev.vendeur = f"{vendeur.avis} avis" if vendeur.avis else "aucun avis"
         else:
-            ev.vendeur = f"⭐ {vendeur.note:.1f} · {vendeur.avis} avis".replace(".", ",")
+            ev.vendeur = f"{vendeur.note:.1f}/5 ({vendeur.avis} avis)".replace(".", ",")
         ev.prudence = [raison for _, raison in indices]
         return Verdict()
 
@@ -247,16 +257,16 @@ class Confiance:
             self.base.garder_vendeur(vendeur_id, vendeur.avis, vendeur.note)
         return vendeur
 
-    def _lire_page(self, annonce) -> list[Indice]:
+    def _lire_page(self, annonce) -> tuple[list[Indice], list[str]] | None:
         self.budget -= 1
         try:
             page = lire_page(self.client.page(annonce.url))
         except ErreurCollecte as e:
             log.warning("Page d'annonce non lue : %s", e)
             self.pages_en_panne = True
-            return []
-        log.info("Page %s : %s photo(s), description %s", annonce.id, page.photos,
+            return None
+        log.info("Page %s : %s photo(s), description %s", annonce.id, len(page.photos or []),
                  "non lue" if page.description is None else f"de {len(page.description)} lettres")
-        indices = indices_page(page)
-        self.base.garder_page(annonce.id, indices)
-        return indices
+        indices, photos = indices_page(page), page.photos or []
+        self.base.garder_page(annonce.id, indices, photos)
+        return indices, photos

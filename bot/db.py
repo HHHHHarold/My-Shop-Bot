@@ -29,6 +29,7 @@ AJOUTS = {
                  "avis": "TEXT",      # « oui » (favori), « non » (ignorée) ou vide
                  "regle": "TEXT"},    # ce que « Ignorer » a fait retenir, pour l'annuler
     "recherches": {"filtres": "TEXT"},
+    "pages": {"photos": "TEXT"},
 }
 
 
@@ -155,15 +156,19 @@ class Base:
         self.cx.commit()
 
     # --- indices relevés sur la page d'une annonce, et dernières annonces écartées
-    def page(self, aid: int, heures: float) -> list[tuple[int, str]] | None:
+    def page(self, aid: int, heures: float) -> tuple[list[tuple[int, str]], list[str]] | None:
         limite = (datetime.now(timezone.utc) - timedelta(hours=heures)).isoformat()
-        ligne = self.cx.execute("SELECT indices FROM pages WHERE id = ? AND lu_le > ?",
+        ligne = self.cx.execute("SELECT indices, photos FROM pages WHERE id = ? AND lu_le > ?"
+                                " AND photos IS NOT NULL",
                                 (aid, limite)).fetchone()
-        return [tuple(i) for i in json.loads(ligne["indices"])] if ligne else None
+        if ligne is None:
+            return None
+        return [tuple(i) for i in json.loads(ligne["indices"])], json.loads(ligne["photos"])
 
-    def garder_page(self, aid: int, indices: list):
-        self.cx.execute("INSERT OR REPLACE INTO pages VALUES (?, ?, ?)", (
-            aid, json.dumps(indices, ensure_ascii=False), datetime.now(timezone.utc).isoformat()))
+    def garder_page(self, aid: int, indices: list, photos: list[str]):
+        self.cx.execute("INSERT OR REPLACE INTO pages (id, indices, lu_le, photos) VALUES (?, ?, ?, ?)", (
+            aid, json.dumps(indices, ensure_ascii=False), datetime.now(timezone.utc).isoformat(),
+            json.dumps(photos)))
         self.cx.commit()
 
     def ecartees(self) -> list[dict]:
@@ -182,6 +187,10 @@ class Base:
     def lire(self, cle: str, defaut: str = "") -> str:
         ligne = self.cx.execute("SELECT valeur FROM reglages WHERE cle = ?", (cle,)).fetchone()
         return ligne[0] if ligne else defaut
+
+    def collecte_active(self) -> bool:
+        """Lecture automatique de Vinted : coupée tant que tu ne l'as pas rallumée."""
+        return self.lire("collecte", "0") == "1"
 
     def ecrire(self, cle: str, valeur: str):
         self.cx.execute("INSERT OR REPLACE INTO reglages (cle, valeur) VALUES (?, ?)",

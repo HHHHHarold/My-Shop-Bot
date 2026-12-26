@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "macros.html" as m with context %}
+{% block titre %}Ventes comparables{% endblock %}
+{% block contenu %}
+<h1>Ventes comparables</h1>
+<p>La cote ne compte que les articles vraiment vendus. Il en faut {{ VENTES_MIN }} semblables au moins : même modèle, variante, état, taille et pays.</p>
+{{ m.erreurs(erreurs) }}
+<details{% if v %} open{% endif %}><summary>{{ 'Modifier la vente' if modif else 'Ajouter une vente' }}</summary>
+<form method="post" action="/ventes" class="formulaire">
+<fieldset><legend>La vente</legend>
+{{ m.champ('id', 'Identifiant', v.id, requis=true, aide='un nom court et unique, par exemple bedale-12') }}
+{{ m.champ('url', 'Lien', v.url) }}{{ m.champ('reference', 'Ou référence', v.reference, aide='obligatoire sans lien') }}
+{{ m.champ('date', 'Date', v.date, type='date', requis=true) }}
+{{ m.choix('statut', 'Statut', {'VENDU': 'Vendu', 'AFFICHE': 'Affiché, pas encore vendu', 'INVENDU': 'Invendu'}, v.statut) }}
+{{ m.champ('prix', 'Prix', v.prix, requis=true) }}{{ m.choix('devise', 'Devise', CHOIX_DEVISES, v.devise or 'EUR') }}
+{{ m.champ('marche', 'Pays de la vente', v.marche or 'FR', requis=true) }}
+{{ m.choix('base', 'Base du prix', BASES, v.base or 'convenu') }}
+{{ m.champ('frais_acheteur_pct', 'Frais acheteur, en %', v.frais_acheteur_pct, aide='ventes aux enchères, si tu les connais') }}
+{{ m.champ('frais_acheteur_montant', 'Ou frais acheteur, montant', v.frais_acheteur_montant) }}
+{{ m.champ('methode_frais', 'D\'où viennent ces frais', v.methode_frais) }}
+{{ m.champ('provenance', 'Où as-tu vu ce prix', v.provenance, requis=true) }}
+</fieldset>
+<fieldset><legend>L'article</legend>
+{{ m.champ('categorie', 'Catégorie', v.categorie, requis=true) }}{{ m.champ('marque', 'Marque ou artiste', v.marque) }}
+{{ m.champ('modele', 'Modèle ou atelier', v.modele) }}{{ m.champ('variante', 'Variante', v.variante) }}
+{{ m.champ('taille', 'Taille', v.taille) }}{{ m.champ('dimensions', 'Dimensions', v.dimensions) }}
+{{ m.choix('etat', 'État', ETATS, v.etat or 'inconnu') }}{{ m.choix('preuve_attribution', 'Preuve d\'attribution', PREUVES, v.preuve_attribution or 'inconnue') }}
+</fieldset><button class="principal">Enregistrer la vente</button></form></details>
+<table>{% for x in ventes %}<tr{% if not x.actif %} class="eteint"{% endif %}><td>{{ x.c.date }}</td><td><a href="/ventes?modifier={{ x.id | urlencode }}">{{ x.id }}</a><br><span class="muet">{{ [x.c.marque, x.c.modele, x.c.variante, x.c.taille or x.c.dimensions, ETATS[x.c.etat]] | select | join(' · ') }}{% if x.type == 'synthetique' %} · fictive{% endif %}</span></td><td>{{ {'VENDU': 'vendu', 'AFFICHE': 'affiché', 'INVENDU': 'invendu'}[x.statut] }}, {{ x.marche }}</td><td class="n">{{ x.c.prix | argent(x.c.devise) }}</td>
+<td><form method="post" action="/ventes/actif"><input type="hidden" name="id" value="{{ x.id }}"><button name="actif" value="{{ 'non' if x.actif else 'oui' }}">{{ 'Écarter' if x.actif else 'Reprendre' }}</button></form></td></tr>
+{% else %}<tr><td>Aucune vente enregistrée.</td></tr>{% endfor %}</table>
+<h2 id="taux">Taux de change</h2>
+<p class="muet">Le radar n'en télécharge aucun. Sans taux récent et sourcé, une annonce dans une autre devise reste à vérifier.</p>
+{{ m.erreurs(erreurs_taux) }}
+<form method="post" action="/taux" class="formulaire"><fieldset class="large"><legend>Ajouter un taux</legend>
+{{ m.choix('de', '1 unité de', CHOIX_DEVISES, t.de or 'CHF') }}{{ m.champ('taux', 'vaut', t.taux, requis=true) }}{{ m.choix('vers', 'en', CHOIX_DEVISES, t.vers or 'EUR') }}
+{{ m.champ('date', 'Date du taux', t.date, type='date', requis=true) }}{{ m.champ('source', 'Source', t.source, requis=true, aide='par exemple : Banque centrale européenne') }}</fieldset>
+<button>Enregistrer le taux</button></form>
+<table>{% for x in taux %}<tr><td>{{ x.date }}</td><td>1 {{ x.de }} = {{ x.taux }} {{ x.vers }}</td><td class="muet">{{ x.source }}</td></tr>{% endfor %}</table>
+{% endblock %}

@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% import "macros.html" as m with context %}
+{% block contenu %}
+<nav class="onglets">
+{% for cle, (code, nom) in ONGLETS.items() %}<a href="/radar/{{ cle }}" class="v-{{ code }}"{% if cle == onglet %} aria-current="page"{% endif %}>{{ nom }} <b>{{ compte[code] }}</b></a>{% endfor %}
+</nav>
+{% for c in cartes %}
+<article class="carte v-{{ c.verdict }}">
+  <div class="tete">
+    <h2><a href="/annonces/{{ c.id }}">{{ c.a.titre }}</a></h2>
+    <p class="muet">{{ [c.a.marque, c.a.modele, c.a.variante, c.a.taille or c.a.dimensions] | select | join(' · ') }}{% if c.type == 'synthetique' %} · donnée fictive{% endif %}</p>
+  </div>
+  <dl class="chiffres">
+    <div><dt>Prix</dt><dd>{{ c.a.prix.montant | argent(c.a.devise) }}</dd></div>
+    <div><dt>Coût complet</dt><dd>{{ c.d.cout | argent(c.d.devise or 'EUR') }}</dd></div>
+    <div><dt>Marge prudente</dt><dd>{% if c.d.marge is not none %}{{ c.d.marge | argent(c.d.devise) }} <small>{{ c.d.detail.rendement_pct | pct }}</small>{% else %}?{% endif %}</dd></div>
+    <div><dt>Confiance</dt><dd>{% if c.d.confiance %}{{ c.d.confiance }} <small>{{ c.d.detail.cote.n }} ventes</small>{% else %}non cotée{% endif %}</dd></div>
+    <div><dt>Publiée</dt><dd>{{ 'il y a ' ~ c.age if c.age else '?' }}</dd></div>
+  </dl>
+  <ul class="motifs">{% for x in c.d.motifs %}<li>{{ x.texte }}</li>{% endfor %}</ul>
+  <div class="actions">{{ m.ouvrir(c.a) }}<a class="bouton" href="/annonces/{{ c.id }}">Voir le calcul</a>{{ m.suivi(c, '/radar/' ~ onglet) }}</div>
+</article>
+{% else %}
+<div class="vide"><h2>Rien ici pour l'instant</h2>
+<p>Active un profil, ajoute des ventes comparables, puis saisis ou importe une annonce.</p>
+<p><a class="bouton principal" href="/ajouter">Ajouter une annonce</a> <a class="bouton" href="/profils">Voir les profils</a></p></div>
+{% endfor %}
+<p class="muet">{% if ignorees %}<a href="/radar/{{ onglet }}">Cacher les annonces ignorées</a>{% else %}<a href="/radar/{{ onglet }}?ignorees=1">Montrer aussi les annonces ignorées</a>{% endif %} · 100 annonces au plus · <a href="/export.csv">Exporter toutes les décisions (CSV)</a></p>
+{% endblock %}

@@ -20,6 +20,9 @@ def annonce(i, titre, prix, taille="L", etat="Très bon état", marque="Universa
 
 
 class FauxVinted:
+    def page(self, url):
+        return ""
+
     def __init__(self, resultats=None, panne=False):
         self.resultats, self.panne, self.demandes = resultats or {}, panne, []
 
@@ -36,7 +39,9 @@ def bot(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "envoyer", lambda t, c, texte, photo="", clavier=None: alertes.append(texte) or True)
     c = SimpleNamespace(reglages={}, etats_bonus={}, telegram_token="t", telegram_chat_id="1",
                         recherches=[])
-    return SimpleNamespace(c=c, base=Base(str(tmp_path / "t.db")), alertes=alertes)
+    base = Base(str(tmp_path / "t.db"))
+    base.ecrire("collecte", "1")
+    return SimpleNamespace(c=c, base=base, alertes=alertes)
 
 
 def test_comprendre():
@@ -76,13 +81,13 @@ def test_la_recherche_de_la_capture_donne_des_annonces(bot):
     # Seul le gilet à 50 € est bradé ; les t-shirts ne sont pas comparés aux cardigans.
     assert len(b.candidates) == 15 and b.envoyees == 1 and "Gilet laine" in bot.alertes[0]
     message = premier_bilan(b)
-    assert "15 annonces" in message and "Les 3 meilleures" in message
-    assert message.index("Gilet laine") < message.index("Tee shirt")
+    assert "15 annonces" in message and "dont 1 bonne affaire que je t'ai envoyée" in message
     assert traiter(bot.c, bot.base, vinted, conv.demande).envoyees == 0  # pas de doublon
 
 
 def test_annonce_ecartee_reste_disponible_pour_une_autre_recherche(bot):
-    vinted = FauxVinted({"Universal Works": [annonce(1, "Veste", 90)]})
+    vinted = FauxVinted({"Universal Works": [annonce(1, "Veste", 60)] + [
+        annonce(i, "Veste", 100) for i in range(10, 20)]})
     assert traiter(bot.c, bot.base, vinted, Recherche("Universal Works", prix_max=50)).envoyees == 0
     assert traiter(bot.c, bot.base, vinted, Recherche("Universal Works", prix_max=95)).envoyees == 1
 
@@ -98,8 +103,8 @@ def test_bilan_explique_chaque_absence(bot):
     assert "Tailles vues : M" in message([annonce(1, "Pull", 10, taille="M")], tailles=["L"])
     assert "États vus : bon état" in message([annonce(1, "Pull", 10, etat="Bon état")],
                                              etat_min="Très bon état")
-    assert "Aucune sous ton prix maximum" in message([annonce(1, "Pull", 90)], prix_max=50)
-    assert "vraie bonne affaire" in message([annonce(1, "Pull", 90)])
+    assert "aucune bonne affaire pour l'instant sous 50 €" in message([annonce(1, "Pull", 90)], prix_max=50)
+    assert "Prix habituel inconnu" in message([annonce(1, "Pull", 90)])
 
 
 def test_boucle_repond_aux_demandes(bot, monkeypatch):
@@ -162,7 +167,7 @@ def test_client_s_arrete_vite(reponses, appels, erreur):
         return SimpleNamespace(status_code=r[0], headers=r[1], url=url, text="",
                                json=lambda: {"items": []})
 
-    client = ClientVinted(pause_s=0)
+    client = ClientVinted(pause_s=0, autorisee=lambda: True)
     client.session = SimpleNamespace(get=get)
     if erreur:
         with pytest.raises(erreur):

@@ -1,0 +1,25 @@
+{% macro erreurs(liste) %}{% if liste %}<div class="erreur" role="alert"><strong>À corriger</strong><ul>{% for e in liste %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}{% endmacro %}
+{% macro champ(nom, libelle, valeur='', type='text', aide='', requis=false, liste='') %}
+<label class="champ"><span>{{ libelle }}{% if requis %} <em>obligatoire</em>{% endif %}</span>
+<input name="{{ nom }}" type="{{ type }}" value="{{ '' if valeur is none else valeur }}"{% if requis %} required{% endif %}{% if liste %} list="{{ liste }}"{% endif %}>
+{% if aide %}<small>{{ aide }}</small>{% endif %}</label>
+{% endmacro %}
+{% macro zone(nom, libelle, valeurs, aide='un par ligne') %}
+<label class="champ"><span>{{ libelle }}</span><textarea name="{{ nom }}" rows="2">{{ (valeurs or []) | join('\n') }}</textarea><small>{{ aide }}</small></label>
+{% endmacro %}
+{% macro choix(nom, libelle, options, valeur='', aide='') %}
+<label class="champ"><span>{{ libelle }}</span><select name="{{ nom }}">
+{% for k, v in options.items() %}<option value="{{ k }}"{% if k == valeur %} selected{% endif %}>{{ v }}</option>{% endfor %}
+</select>{% if aide %}<small>{{ aide }}</small>{% endif %}</label>
+{% endmacro %}
+{% macro suivi(c, retour) %}
+<form method="post" action="/annonces/{{ c.id }}/suivi" class="suivi">
+<input type="hidden" name="retour" value="{{ retour }}">
+{% for k, v in SUIVIS.items() %}<button name="suivi" value="{{ '' if c.suivi == k else k }}"{% if c.suivi == k %} class="choisi" aria-pressed="true"{% endif %}>{{ v }}</button>{% endfor %}
+</form>
+{% endmacro %}
+{% macro ouvrir(a) %}
+{% if ouvrable(a.url) %}<a class="bouton principal" href="{{ a.url }}" target="_blank" rel="noopener noreferrer">Ouvrir la fiche</a>
+{% elif a.url %}<span class="muet">{{ 'Lien fictif' if a.url.startswith('https://exemple.invalid') else 'Lien hors des sites approuvés' }}</span>
+{% else %}<span class="muet">Pas de lien</span>{% endif %}
+{% endmacro %}

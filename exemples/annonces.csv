@@ -1,0 +1,4 @@
+type;id_source;url;titre;categorie;marque;modele;variante;taille;dimensions;etat;preuve_attribution;pays;devise;prix;port_entrant;protection;taxes_douane;remise_en_etat;autres_achat;date_publication
+synthetique;EX-1;https://exemple.invalid/annonces/EX-1;Barbour Bedale marine, exemple importé;Vestes;Barbour;Bedale;marine;M;;Très bon état;;FR;EUR;47,50;5;4,50;non applicable;non applicable;non applicable;H-2
+synthetique;EX-2;https://exemple.invalid/annonces/EX-2;Barbour Bedale marine, port inconnu;Vestes;Barbour;Bedale;marine;M;;Très bon état;;FR;EUR;47,50;;4,50;non applicable;non applicable;non applicable;H-2
+synthetique;EX-3;https://exemple.invalid/annonces/EX-3;Ligne volontairement invalide;Vestes;Barbour;Bedale;marine;M;;Très bon état;;FR;XXX;47,50;5;4,50;non applicable;non applicable;non applicable;H-2

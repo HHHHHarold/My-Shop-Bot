@@ -11,20 +11,22 @@ import os
 import queue
 import re
 import subprocess
+import sys
 import threading
 import time
 
 from . import claviers
 from . import config as cfg
-from .bilan import alerte_panne, autre_taille, bilan_general, meilleures, premier_bilan, suite
+from .bilan import (affaires, alerte_panne, autre_taille, autres, bilan_general, premier_bilan,
+                    suite, toutes)
 from .claviers import Reponse
-from .collecte import ClientVinted, VintedInjoignable
+from .collecte import ClientVinted, CollecteCoupee, VintedInjoignable
 from .confiance import Confiance
 from .conversation import (MAINTENANT, MISE_A_JOUR, AutreTaille, Conversation, VoirAnnonces,
                            resume)
 from .db import Base
 from .main import envoyer_alerte, passe, traiter
-from .scoring import sans_marche
+from .scoring import a_signaler, sans_marche
 from .telegram import appeler
 
 log = logging.getLogger("bot.serveur")
@@ -33,6 +35,8 @@ COMMANDES = [
     {"command": "cherche", "description": "Nouvelle recherche"},
     {"command": "liste", "description": "Mes recherches"},
     {"command": "favoris", "description": "Mes favoris"},
+    {"command": "radar", "description": "Radar : annonces ajoutées et décisions"},
+    {"command": "collecte", "description": "Couper ou rallumer la lecture de Vinted"},
     {"command": "maintenant", "description": "Vérifier Vinted tout de suite"},
     {"command": "aide", "description": "Aide et boutons"},
 ]
@@ -88,6 +92,8 @@ class Veilleur:
 
     def _noter(self, erreur, deja_dit: bool):
         """Prévient une seule fois quand Vinted ne répond plus, et une fois quand ça revient."""
+        if isinstance(erreur, CollecteCoupee):
+            return  # ta décision, pas une panne
         en_panne = self.base.lire("panne_vinted") == "1"
         if isinstance(erreur, VintedInjoignable):
             self.attente = min(max(self.attente * 2, ATTENTE_PANNE_MIN), ATTENTE_PANNE_MAX)
@@ -100,15 +106,15 @@ class Veilleur:
             self.attente = self.intervalle
             if en_panne:
                 self.base.ecrire("panne_vinted", "0")
-                dire(self.c, "🟢 Vinted répond à nouveau, je reprends la surveillance.")
+                dire(self.c, "Vinted répond à nouveau, je reprends la surveillance.")
 
-    def fiables(self, b, nombre: int, depart: int = 0, confiance: Confiance | None = None,
-                sauf=frozenset()) -> list:
-        """Les meilleures annonces dont le vendeur est vérifié ; retire du bilan les suspectes."""
+    def fiables(self, b, liste, nombre: int, depart: int = 0,
+                confiance: Confiance | None = None, sauf=frozenset()) -> list:
+        """Les premières annonces de liste(b), vendeur vérifié ; retire du bilan les suspectes."""
         confiance = confiance or Confiance(self.base, self.client)
         confiance.observer(b.correspondent)
         choix, suspectes = [], set()
-        for a, ev in meilleures(b, None)[depart:]:
+        for a, ev in liste(b)[depart:]:
             if len(choix) == nombre:
                 break
             if a.id in sauf:
@@ -128,23 +134,19 @@ class Veilleur:
         """Envoie ces annonces avec leurs boutons, même déjà envoyées. Renvoie leur nombre."""
         montrees = 0
         for a, ev in choix:
-            hors_budget = recherche.prix_max and a.prix > recherche.prix_max
-            if hors_budget:
-                ev.raisons = [f"au-dessus de ton maximum de {recherche.prix_max:.0f} €"]
-            # Hors budget ou trop ordinaire pour une alerte : si son prix baisse, on préviendra.
-            alerte = self.base.deja_envoyee(a.id) or (bool(recherche.prix_max or ev.raisons)
-                                                      and not hors_budget)
-            montrees += envoyer_alerte(self.c, self.base, ev, recherche, envoyee=alerte)
+            # Trop ordinaire pour une alerte : si son prix baisse, on préviendra.
+            envoyee = self.base.deja_envoyee(a.id) or a_signaler(ev, recherche.prix_max)
+            montrees += envoyer_alerte(self.c, self.base, self.client, ev, recherche, envoyee)
         return montrees
 
     def montrer_meilleures(self, bilans: list) -> int:
-        """Les annonces les plus intéressantes, en alternant les recherches, sans répéter
+        """Les meilleures affaires, en alternant les recherches, sans répéter
         celles que la vérification vient d'envoyer."""
         vues = set().union(*(b.ids_envoyes for b in bilans))
         confiance, montrees, files = Confiance(self.base, self.client), 0, list(bilans)
         while files and montrees < ANNONCES_MONTREES:
             b = files.pop(0)
-            choix = self.fiables(b, 1, confiance=confiance, sauf=vues)
+            choix = self.fiables(b, affaires, 1, confiance=confiance, sauf=vues)
             if choix:
                 vues.add(choix[0][0].id)
                 montrees += self.montrer(b.recherche, choix)
@@ -156,13 +158,19 @@ class Veilleur:
             r, debut = demande.recherche, demande.depart
             bilan = traiter(self.c, self.base, self.client, r, pages=PAGES_PREMIERE_FOIS,
                             alerter=False)
-            choix = self.fiables(bilan, ANNONCES_PAR_LOT, debut)
+            liste = autres if demande.autres else affaires
+            choix = self.fiables(bilan, liste, ANNONCES_PAR_LOT, debut)
             fin = debut + len(choix)
             montrees = self.montrer(r, choix)
-            suivantes = [claviers.bouton("👀 Voir les suivantes", f"r:annonces:{r.id}:{fin}")]
-            dire(self.c, suite(bilan, debut, montrees), claviers.lignes(
-                suivantes if choix and len(bilan.candidates) > fin else [],
-                [claviers.bouton("⚙️ Régler cette recherche", f"r:voir:{r.id}")]))
+            reste = choix and len(liste(bilan)) > fin
+            action = "autres" if demande.autres else "annonces"
+            dire(self.c, suite(bilan, liste(bilan), debut, montrees, demande.autres),
+                 claviers.lignes(
+                [claviers.bouton("Voir les suivantes", f"r:{action}:{r.id}:{fin}")]
+                if reste else [],
+                [claviers.bouton("Voir les autres annonces", f"r:autres:{r.id}")]
+                if not demande.autres and not reste and autres(bilan) else [],
+                [claviers.bouton("Régler cette recherche", f"r:voir:{r.id}")]))
             self._noter(bilan.erreur, deja_dit=True)
         except Exception:
             log.exception("Erreur en montrant les annonces")
@@ -177,8 +185,9 @@ class Veilleur:
                            self.c.recherches + self.base.recherches())
             if demandee:
                 montrees = self.montrer_meilleures(bilans)
-                boutons = [[claviers.bouton(f"👀 {resume(b.recherche)}",
-                                            f"r:annonces:{b.recherche.id}")]
+                boutons = [[claviers.bouton(f"Voir : {resume(b.recherche)}",
+                                            f"r:{'annonces' if affaires(b) else 'autres'}:"
+                                            f"{b.recherche.id}")]
                            for b in bilans if b.recherche.id and b.candidates]
                 dire(self.c, bilan_general(bilans, montrees), claviers.lignes(*boutons[:20]))
             if bilans:
@@ -192,15 +201,13 @@ class Veilleur:
         """Lance une recherche tout juste créée et raconte le résultat."""
         try:
             bilan = traiter(self.c, self.base, self.client, recherche, pages=PAGES_PREMIERE_FOIS)
-            self.fiables(bilan, ANNONCES_MONTREES)  # vérifie celles que le message va citer
-            dire(self.c, premier_bilan(bilan),
-                 claviers.regler(recherche.id, annonces=bool(bilan.candidates)))
+            dire(self.c, premier_bilan(bilan), claviers.regler(
+                recherche.id, len(affaires(bilan)), len(autres(bilan))))
             self._noter(bilan.erreur, deja_dit=True)
         except Exception:
             log.exception("Erreur pendant la première recherche")
             dire(self.c, f"Oups, je n'ai pas pu vérifier la recherche n° {recherche.id}. "
                          "Elle est enregistrée, je réessaie bientôt.")
-
 
     def autre_taille(self, demande: AutreTaille):
         """Montre les meilleures annonces dans la taille demandée, puis propose de surveiller."""
@@ -208,9 +215,9 @@ class Veilleur:
             r = demande.recherche
             bilan = traiter(self.c, self.base, self.client, r, pages=PAGES_PREMIERE_FOIS,
                             alerter=False)
-            montrees = self.montrer(r, self.fiables(bilan, ANNONCES_MONTREES))
+            montrees = self.montrer(r, self.fiables(bilan, toutes, ANNONCES_MONTREES))
             dire(self.c, autre_taille(bilan, montrees), claviers.lignes([claviers.bouton(
-                "🔔 Surveiller aussi cette taille",
+                "Surveiller aussi cette taille",
                 f"a:suivre:{demande.annonce_id}:{r.tailles[0]}")]))
             self._noter(bilan.erreur, deja_dit=True)
         except Exception:
@@ -221,8 +228,9 @@ class Veilleur:
 def boucle_vinted(c, demandes: queue.Queue):
     """Fil de fond : une passe toutes les N minutes et, entre deux, les demandes venues
     de Telegram (nouvelle recherche ou /maintenant)."""
-    veilleur = Veilleur(c, Base(c.db_path),  # connexion propre à ce fil
-                        ClientVinted(c.domaine, c.reglages.get("pause_entre_requetes_s", 6)))
+    base = Base(c.db_path)  # connexion propre à ce fil
+    veilleur = Veilleur(c, base, ClientVinted(
+        c.domaine, c.reglages.get("pause_entre_requetes_s", 6), base.collecte_active))
     derniere = float("-inf")
     while True:
         try:
@@ -230,6 +238,9 @@ def boucle_vinted(c, demandes: queue.Queue):
             demande = demandes.get(timeout=reste)
         except queue.Empty:
             demande = None
+        if not base.collecte_active():
+            derniere = time.monotonic()
+            continue
         if demande is None or demande == MAINTENANT:
             veilleur.passe_complete(demandee=demande == MAINTENANT)
             derniere = time.monotonic()
@@ -290,22 +301,51 @@ def recevoir(c, conv: Conversation, maj: dict):
     return conv.demande
 
 
+def lancer_radar() -> subprocess.Popen | None:
+    """La page locale du radar, dans un programme à part : s'il échoue, le bot continue."""
+    if os.getenv("RADAR", "oui").strip().lower() == "non":
+        return None
+    try:
+        return subprocess.Popen([sys.executable, "-m", "bot.radar", "lancer"], cwd=cfg.RACINE)
+    except OSError:
+        log.exception("Le radar n'a pas pu démarrer")
+        return None
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     c = cfg.charger()
     if not c.telegram_token or not c.telegram_chat_id:
         raise SystemExit("TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID manquant dans .env")
 
+    radar = lancer_radar()
+    try:
+        ecouter(c)
+    finally:
+        if radar:
+            radar.terminate()
+            try:
+                radar.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                radar.kill()
+
+
+def ecouter(c):
+    """Répond sur Telegram jusqu'à une demande de mise à jour."""
     base = Base(c.db_path)
     # lancer.command fournit ce chemin : y créer un fichier demande une mise à jour.
     relance = os.getenv("BOT_FICHIER_RELANCE", "")
-    conv = Conversation(base, mise_a_jour=bool(relance))
+    from .radar.resume import resumer_radar
+    conv = Conversation(base, mise_a_jour=bool(relance), radar=resumer_radar)
     demandes: queue.Queue = queue.Queue()
     threading.Thread(target=boucle_vinted, args=(c, demandes), daemon=True).start()
 
     appeler(c.telegram_token, "setMyCommands", commands=COMMANDES)
-    dire(c, f"🟢 Je suis en route (version {version() or 'inconnue'}). "
-            "Tout se passe avec les boutons en bas de l'écran.",
+    lecture = "" if base.collecte_active() else (
+        "\n\nLa lecture automatique de Vinted est coupée : je n'envoie plus d'alerte tout seul. "
+        "Touche « Aide » pour ouvrir le radar ou la rallumer.")
+    dire(c, f"Je suis en route (version {version() or 'inconnue'}). "
+            f"Tout se passe avec les boutons en bas de l'écran.{lecture}",
          claviers.menu(base.lire("pause") == "1"))
     log.info("Bot démarré, en attente des messages Telegram")
 

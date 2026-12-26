@@ -8,6 +8,7 @@ reglages:
   seuil_remise: 0.30             # alerte « bonne affaire » si 30 % sous le prix du marché
   seuil_marge_revente: 30.0      # alerte « revente » si marge estimée >= 30 €
   min_comparables: 5             # en dessous, pas assez de données pour juger
+  seuil_remise_revente: 0.20     # et au moins 20 % sous le prix habituel
   intervalle_minutes: 5          # sur le serveur : une vérification Vinted toutes les 5 minutes
 
 etats_bonus:                     # bonus de score selon l'état indiqué par le vendeur
