@@ -31,7 +31,10 @@ HORS_VINTED = """hors vinted|hors plateforme|hors application|en dehors de vinte
     outside of vinted|whatsapp|whats app|watsapp|telegram|paypal|western union|virement|mandat cash|
     paysafecard|recharge pcs|coupon pcs|revolut|contactez moi par mail|contacter par mail"""
 CONTREFACON = """contrefacon|contrefacons|copie conforme|super copie|qualite miroir|mirror quality|
-    dupe|imitation parfaite|counterfeit"""
+    dupe|imitation parfaite|counterfeit|replique|repliques|contrefait|contrefaite"""
+POUR_PIECES = "pour pieces|pieces detachees|for parts|hors service"
+A_REPARER = "a reparer|pour reparation|a restaurer|a recoudre"
+EN_LOT = "lot de|lots|en lot|bundle"
 FAUX_AVOUE = "non authentique|pas authentique|pas un original|pas un vrai|not authentic"
 PHOTOS_D_AILLEURS = """image generee|images generees|photo generee|photos generees|generee par ia|
     generees par ia|ai generated|photo non contractuelle|photos non contractuelles|
@@ -39,7 +42,7 @@ PHOTOS_D_AILLEURS = """image generee|images generees|photo generee|photos genere
     photos internet|photo prise sur internet|photos prises sur internet|stock photo"""
 MAIN_PROPRE = """main propre uniquement|uniquement en main propre|main propre seulement|
     seulement en main propre|que en main propre"""
-NEGATIONS = {"pas", "non", "no", "not", "aucun", "aucune", "jamais", "sans", "ni", "ne", "n"}
+NEGATIONS = {"pas", "non", "no", "not", "aucun", "aucune", "jamais", "sans", "ni", "ne", "n", "rien"}
 REFUS = {"refuse", "refuses", "interdit", "exclu", "evite", "evitez"}
 RE_TELEPHONE = re.compile(r"(?<!\d)(?:0|\+33 ?|0033 ?)[67](?:[ .-]?\d{2}){4}(?!\d)")
 RE_EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", re.IGNORECASE)
@@ -127,12 +130,24 @@ def _mentionne(texte: str, expressions: str, negations: bool = True) -> bool:
     return False
 
 
+def a_part(titre: str) -> bool:
+    """Un lot, un article à réparer ou une réplique n'a pas le prix d'un article normal : on ne
+    le juge pas, et il ne sert pas à juger les autres."""
+    propre = normaliser(titre)
+    return propre.startswith("lot ") or any(
+        _mentionne(propre, x) for x in (EN_LOT, POUR_PIECES, A_REPARER, CONTREFACON))
+
+
 def indices_texte(texte: str) -> list[Indice]:
     propre, indices = normaliser(texte), []
     if (_mentionne(propre, HORS_VINTED) or RE_TELEPHONE.search(texte) or RE_EMAIL.search(texte)):
         indices.append((3, "demande un contact ou un paiement hors de Vinted"))
     if _mentionne(propre, CONTREFACON) or _mentionne(propre, FAUX_AVOUE, negations=False):
         indices.append((3, "contrefaçon annoncée"))
+    if _mentionne(propre, POUR_PIECES):
+        indices.append((3, "vendu pour pièces"))
+    if _mentionne(propre, A_REPARER):
+        indices.append((2, "article à réparer"))
     if _mentionne(propre, PHOTOS_D_AILLEURS):
         indices.append((2, "photos qui ne montrent pas le vrai article"))
     if _mentionne(propre, MAIN_PROPRE):

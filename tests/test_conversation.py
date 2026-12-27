@@ -57,7 +57,6 @@ def test_une_alerte_est_toujours_une_bonne_affaire():
 
 def test_dialogue_ecrit(tmp_path):
     conv = Conversation(Base(str(tmp_path / "t.db")))
-    conv.base.ecrire("collecte", "1")
     assert "marque" in conv.repondre("/cherche").texte
     assert "taille" in conv.repondre("Barbour Beaufort").texte.lower()
     assert "prix" in conv.repondre("50").texte.lower()

@@ -11,7 +11,6 @@ import os
 import queue
 import re
 import subprocess
-import sys
 import threading
 import time
 
@@ -20,7 +19,7 @@ from . import config as cfg
 from .bilan import (affaires, alerte_panne, autre_taille, autres, bilan_general, premier_bilan,
                     suite, toutes)
 from .claviers import Reponse
-from .collecte import ClientVinted, CollecteCoupee, VintedInjoignable
+from .collecte import ClientVinted, VintedInjoignable
 from .confiance import Confiance
 from .conversation import (MAINTENANT, MISE_A_JOUR, AutreTaille, Conversation, VoirAnnonces,
                            resume)
@@ -35,8 +34,6 @@ COMMANDES = [
     {"command": "cherche", "description": "Nouvelle recherche"},
     {"command": "liste", "description": "Mes recherches"},
     {"command": "favoris", "description": "Mes favoris"},
-    {"command": "radar", "description": "Radar : annonces ajoutées et décisions"},
-    {"command": "collecte", "description": "Couper ou rallumer la lecture de Vinted"},
     {"command": "maintenant", "description": "Vérifier Vinted tout de suite"},
     {"command": "aide", "description": "Aide et boutons"},
 ]
@@ -92,8 +89,6 @@ class Veilleur:
 
     def _noter(self, erreur, deja_dit: bool):
         """Prévient une seule fois quand Vinted ne répond plus, et une fois quand ça revient."""
-        if isinstance(erreur, CollecteCoupee):
-            return  # ta décision, pas une panne
         en_panne = self.base.lire("panne_vinted") == "1"
         if isinstance(erreur, VintedInjoignable):
             self.attente = min(max(self.attente * 2, ATTENTE_PANNE_MIN), ATTENTE_PANNE_MAX)
@@ -228,9 +223,8 @@ class Veilleur:
 def boucle_vinted(c, demandes: queue.Queue):
     """Fil de fond : une passe toutes les N minutes et, entre deux, les demandes venues
     de Telegram (nouvelle recherche ou /maintenant)."""
-    base = Base(c.db_path)  # connexion propre à ce fil
-    veilleur = Veilleur(c, base, ClientVinted(
-        c.domaine, c.reglages.get("pause_entre_requetes_s", 6), base.collecte_active))
+    veilleur = Veilleur(c, Base(c.db_path),  # connexion propre à ce fil
+                        ClientVinted(c.domaine, c.reglages.get("pause_entre_requetes_s", 6)))
     derniere = float("-inf")
     while True:
         try:
@@ -238,9 +232,6 @@ def boucle_vinted(c, demandes: queue.Queue):
             demande = demandes.get(timeout=reste)
         except queue.Empty:
             demande = None
-        if not base.collecte_active():
-            derniere = time.monotonic()
-            continue
         if demande is None or demande == MAINTENANT:
             veilleur.passe_complete(demandee=demande == MAINTENANT)
             derniere = time.monotonic()
@@ -301,51 +292,22 @@ def recevoir(c, conv: Conversation, maj: dict):
     return conv.demande
 
 
-def lancer_radar() -> subprocess.Popen | None:
-    """La page locale du radar, dans un programme à part : s'il échoue, le bot continue."""
-    if os.getenv("RADAR", "oui").strip().lower() == "non":
-        return None
-    try:
-        return subprocess.Popen([sys.executable, "-m", "bot.radar", "lancer"], cwd=cfg.RACINE)
-    except OSError:
-        log.exception("Le radar n'a pas pu démarrer")
-        return None
-
-
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     c = cfg.charger()
     if not c.telegram_token or not c.telegram_chat_id:
         raise SystemExit("TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID manquant dans .env")
 
-    radar = lancer_radar()
-    try:
-        ecouter(c)
-    finally:
-        if radar:
-            radar.terminate()
-            try:
-                radar.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                radar.kill()
-
-
-def ecouter(c):
-    """Répond sur Telegram jusqu'à une demande de mise à jour."""
     base = Base(c.db_path)
     # lancer.command fournit ce chemin : y créer un fichier demande une mise à jour.
     relance = os.getenv("BOT_FICHIER_RELANCE", "")
-    from .radar.resume import resumer_radar
-    conv = Conversation(base, mise_a_jour=bool(relance), radar=resumer_radar)
+    conv = Conversation(base, mise_a_jour=bool(relance))
     demandes: queue.Queue = queue.Queue()
     threading.Thread(target=boucle_vinted, args=(c, demandes), daemon=True).start()
 
     appeler(c.telegram_token, "setMyCommands", commands=COMMANDES)
-    lecture = "" if base.collecte_active() else (
-        "\n\nLa lecture automatique de Vinted est coupée : je n'envoie plus d'alerte tout seul. "
-        "Touche « Aide » pour ouvrir le radar ou la rallumer.")
     dire(c, f"Je suis en route (version {version() or 'inconnue'}). "
-            f"Tout se passe avec les boutons en bas de l'écran.{lecture}",
+            "Tout se passe avec les boutons en bas de l'écran.",
          claviers.menu(base.lire("pause") == "1"))
     log.info("Bot démarré, en attente des messages Telegram")
 

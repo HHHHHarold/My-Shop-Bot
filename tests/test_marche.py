@@ -129,3 +129,13 @@ def test_un_article_porte_n_est_pas_compare_a_du_neuf():
     assert {a.prix for a in fiabiliser(annonce(1, "Pull", 100), neufs + portes, 8)} == {100}
     neuf = annonce(1, "Pull", 100, etat="Neuf avec étiquette")
     assert {a.prix for a in fiabiliser(neuf, neufs + portes, 8)} == {200}
+
+
+@pytest.mark.parametrize("titre", ["Lot de 3 pulls", "Lot pulls", "Pull à réparer",
+                                   "Pull pour pièces", "Pull réplique"])
+def test_lots_et_articles_abimes_a_part(lancer, titre):
+    """Ni proposés comme bonnes affaires, ni comptés dans le prix habituel."""
+    normaux = [annonce(i, "Pull", 100) for i in range(10, 20)]
+    evs, b = lancer(Vinted({"Margiela": [annonce(1, titre, 20), annonce(2, "Pull", 50), *normaux]}))
+    assert evs.get(1) is None and b.ids_envoyes == {2}
+    assert fiabiliser(annonce(1, "Pull", 50), [annonce(i, titre, 20) for i in range(50, 60)], 8) == []

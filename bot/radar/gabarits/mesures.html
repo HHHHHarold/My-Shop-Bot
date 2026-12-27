@@ -1,9 +1,0 @@
-{% extends "base.html" %}
-{% block titre %}Mesures{% endblock %}
-{% block contenu %}
-<h1>Mesures</h1>
-<p>Temps entre l'arrivée d'une annonce sur cet ordinateur et l'enregistrement définitif de sa décision. « Livraison » va de la mise en file à la remise au canal. Objectif : 95 alertes sur 100 enregistrées en moins de 200 ms.</p>
-<table><tr><th>Mesure</th><th class="n">Nombre</th><th class="n">p50</th><th class="n">p95</th><th class="n">p99</th><th class="n">Maximum</th></tr>
-{% for nom, r in mesures.items() %}<tr><td>{{ {'alerte': 'Alertes', 'alerte_sans_envoi': 'Alertes sans envoi', 'a_verifier': 'À vérifier', 'rejet': 'Rejets', 'doublon': 'Doublons', 'invalide': 'Lignes invalides', 'livraison': 'Livraison'}.get(nom, nom) }}</td><td class="n">{{ r.n }}</td>{% if r.n %}<td class="n">{{ r.p50_ms }} ms</td><td class="n">{{ r.p95_ms }} ms</td><td class="n">{{ r.p99_ms }} ms</td><td class="n">{{ r.max_ms }} ms</td>{% else %}<td colspan="4" class="muet">pas encore de mesure</td>{% endif %}</tr>{% endfor %}</table>
-<p class="muet">Sur les 10 000 dernières de chaque sorte. Rien n'est mesuré entre la publication sur un site et son arrivée ici.</p>
-{% endblock %}
