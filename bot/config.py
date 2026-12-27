@@ -29,6 +29,8 @@ class Config:
     telegram_chat_id: str
     domaine: str
     db_path: str
+    site_url: str = ""  # site « Ma Veille », facultatif
+    cle_bot: str = ""
 
 
 def charger(chemin: str | Path = RACINE / "config.yaml") -> Config:
@@ -54,4 +56,6 @@ def charger(chemin: str | Path = RACINE / "config.yaml") -> Config:
         telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", ""),
         domaine=os.getenv("VINTED_DOMAIN", "www.vinted.fr"),
         db_path=os.getenv("DB_PATH", str(RACINE / "vinted.db")),
+        site_url=os.getenv("SITE_URL", "").strip(),
+        cle_bot=os.getenv("CLE_BOT", "").strip(),
     )

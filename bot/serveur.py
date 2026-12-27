@@ -26,6 +26,7 @@ from .conversation import (MAINTENANT, MISE_A_JOUR, AutreTaille, Conversation, V
 from .db import Base
 from .main import envoyer_alerte, passe, traiter
 from .scoring import a_signaler, sans_marche
+from .site import SONDAGE_S, ClientSite, Site
 from .telegram import appeler
 
 log = logging.getLogger("bot.serveur")
@@ -86,6 +87,10 @@ class Veilleur:
         self.c, self.base, self.client = c, base, client
         self.intervalle = c.reglages.get("intervalle_minutes", 5) * 60
         self.attente = self.intervalle
+
+    def pour(self, base, client) -> "Veilleur":
+        """Le même veilleur, avec la base d'un utilisateur du site."""
+        return Veilleur(self.c, base, client)
 
     def _noter(self, erreur, deja_dit: bool):
         """Prévient une seule fois quand Vinted ne répond plus, et une fois quand ça revient."""
@@ -220,20 +225,45 @@ class Veilleur:
             dire(self.c, "Oups, la recherche a échoué de mon côté. Réessaie dans un moment.")
 
 
+def relier_site(c, veilleur: Veilleur) -> Site | None:
+    url, cle = getattr(c, "site_url", ""), getattr(c, "cle_bot", "")
+    if not url or not cle:
+        return None
+    try:
+        return Site(veilleur, ClientSite(url, cle))
+    except ValueError as e:
+        log.error("Site non relié : %s", e)
+        return None
+
+
+def sans_casse(travail):
+    """Un souci avec le site ne doit jamais arrêter la surveillance pour Telegram."""
+    try:
+        travail()
+    except Exception:
+        log.exception("Erreur dans l'échange avec le site")
+
+
 def boucle_vinted(c, demandes: queue.Queue):
     """Fil de fond : une passe toutes les N minutes et, entre deux, les demandes venues
-    de Telegram (nouvelle recherche ou /maintenant)."""
+    de Telegram (nouvelle recherche ou /maintenant) ou du site."""
     veilleur = Veilleur(c, Base(c.db_path),  # connexion propre à ce fil
                         ClientVinted(c.domaine, c.reglages.get("pause_entre_requetes_s", 6)))
+    site = relier_site(c, veilleur)
     derniere = float("-inf")
     while True:
+        reste = max(0.0, derniere + veilleur.attente - time.monotonic())
         try:
-            reste = max(0.0, derniere + veilleur.attente - time.monotonic())
-            demande = demandes.get(timeout=reste)
+            demande = demandes.get(timeout=min(reste, SONDAGE_S) if site else reste)
         except queue.Empty:
             demande = None
+            if site and reste > SONDAGE_S:  # pas encore l'heure de la passe
+                sans_casse(site.repondre)
+                continue
         if demande is None or demande == MAINTENANT:
             veilleur.passe_complete(demandee=demande == MAINTENANT)
+            if site:
+                sans_casse(site.passer)
             derniere = time.monotonic()
         elif isinstance(demande, AutreTaille):
             veilleur.autre_taille(demande)
