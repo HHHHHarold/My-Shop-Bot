@@ -128,7 +128,9 @@ def groupe(prix, **k):
 def test_groupe_fiable():
     cible = annonce(1, "Pull", 50)
     assert len(fiabiliser(cible, groupe([90, 95, 100, 100, 105, 110, 100, 95]), 8)) == 8
-    assert fiabiliser(cible, groupe([100] * 7), 8) == []                    # trop peu
+    assert fiabiliser(cible, groupe([100] * 4), 8) == []                    # trop peu
+    assert len(fiabiliser(cible, groupe([90, 100, 100, 110, 105]), 8)) == 5  # peu, mais d'accord
+    assert fiabiliser(cible, groupe([60, 100, 110, 120, 40]), 8) == []      # peu, et mélangé
     assert fiabiliser(cible, groupe([40, 45, 50, 60, 140, 150, 160, 110]), 8) == []  # trop mélangé
     gardees = fiabiliser(cible, groupe([100] * 8 + [2, 999]), 8)            # prix aberrants
     assert {a.prix for a in gardees} == {100}

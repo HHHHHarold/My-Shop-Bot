@@ -48,10 +48,11 @@ AUTRES_TYPES = {
     "blazer": "blazer blazers",
     "doudoune": "doudoune doudounes puffer",
     "trench": "trench imper impermeable",
-    "débardeur": "debardeur marcel|tank top|tank",
+    "débardeur": "debardeur marcel singlet|tank top|tank",
     "top": "top tops blouse haut bustier body",
-    "leggings": "legging leggings jogging joggings|jogger|joggers",
+    "leggings": "legging leggings tights collant jogging joggings|jogger|joggers",
     "chemise": "shirt shirts",
+    "veste": "windbreaker anorak|coupe vent",
     "sweat": "sweat shirt",
 }
 # Trop ambigus dans un titre français : musique, tissu, matière, pantalon allemand.
@@ -76,6 +77,8 @@ MIN_MODELE = 5       # et pour un modèle précis
 MODELE_REPETE = 3    # un mot vu dans autant de titres de la marque désigne sans doute un modèle
 PAR_VENDEUR = 2      # un vendeur ne fait pas le marché à lui seul
 ABERRANT = 3         # on écarte les prix 3 fois au-dessus ou au-dessous du prix médian
+PEU = 5              # marque rare : moins d'annonces suffisent si leurs prix se ressemblent
+DISPERSION_PEU = 1.5
 DISPERSION_MAX = 2.5  # au-delà, le groupe mélange des articles trop différents
 RE_ENFANT = re.compile(r"\b(ans|mois|years|months)\b", re.IGNORECASE)
 
@@ -152,13 +155,18 @@ def fiabiliser(annonce, groupe: list, minimum: int) -> list:
     # est sans danger : au pire, une bonne affaire neuve passe inaperçue.
     classe = _classe(annonce.etat)
     memes = [a for a in gardees if _classe(a.etat) == classe]
-    gardees = memes if len(memes) >= minimum else \
-        [a for a in gardees if _classe(a.etat) >= classe]
-    if len(gardees) < minimum:
+    au_moins = [a for a in gardees if _classe(a.etat) >= classe]
+    return (_homogene(memes if len(memes) >= minimum else au_moins, minimum, DISPERSION_MAX)
+            or _homogene(memes, PEU, DISPERSION_PEU))
+
+
+def _homogene(annonces: list, minimum: int, ecart_max: float) -> list:
+    """Ces annonces sans les prix aberrants, ou rien s'il en reste trop peu ou trop mélangées."""
+    if len(annonces) < minimum:
         return []
-    milieu = median(a.prix for a in gardees)
-    gardees = [a for a in gardees if milieu / ABERRANT <= a.prix <= milieu * ABERRANT]
-    if len(gardees) < minimum or dispersion(gardees) > DISPERSION_MAX:
+    milieu = median(a.prix for a in annonces)
+    gardees = [a for a in annonces if milieu / ABERRANT <= a.prix <= milieu * ABERRANT]
+    if len(gardees) < minimum or dispersion(gardees) > ecart_max:
         return []
     return gardees
 
