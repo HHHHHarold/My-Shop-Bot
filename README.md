@@ -102,7 +102,7 @@ Une annonce n'est signalée que si c'est une **bonne affaire** : au moins 30 % s
 
 C'est le prix médian d'annonces de la même marque et du même type d'article, ou du même modèle quand ses prix sont plus homogènes. Le bot n'en donne un que s'il est fiable :
 
-- au moins 8 annonces semblables (5 pour un modèle précis), et pas plus de 2 par vendeur ;
+- au moins 8 annonces semblables (5 pour un modèle précis, ou si leurs prix sont très proches), et pas plus de 2 par vendeur ;
 - un article porté n'est jamais comparé à du neuf, ni une taille adulte à une taille enfant ;
 - les lots, les articles à réparer ou pour pièces et les répliques annoncées ne comptent pas, et ne sont jamais proposés comme bonnes affaires ;
 - les prix aberrants (3 fois au-dessus ou au-dessous du prix médian) sont retirés ;
