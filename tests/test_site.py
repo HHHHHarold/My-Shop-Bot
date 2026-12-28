@@ -197,6 +197,15 @@ def test_nouvelle_recherche(monter):
     assert {o["genre"] for o in envoi["offres"]} == {"autre"}
 
 
+def test_le_complement_ne_montre_ni_trop_cher_ni_hors_sujet(monter):
+    """Vu en vrai avec « satisfy » : une casquette à - 38 % et un produit d'entretien."""
+    fs = FauxSite([recherche(texte="Barbour")], [demande("premiere")])
+    monter(fs, [annonce(60, 150), annonce(61, 5, "Produit"), annonce(62, 45, "Casquette"),
+                annonce(63, 90)]).site.repondre()
+    vus = {o["vinted_id"] for o in fs.recus[-1]["offres"]}
+    assert {"62", "63"} <= vus and not {"60", "61"} & vus
+
+
 def test_les_resultats_arrivent_au_fur_et_a_mesure(monter):
     fs = FauxSite([recherche()], [demande("premiere")])
     m = monter(fs, [annonce(50 + i, 40 + i) for i in range(5)])

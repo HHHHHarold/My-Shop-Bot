@@ -19,7 +19,7 @@ from .config import Recherche
 from .confiance import FRAICHEUR_H
 from .conversation import resume
 from .main import Bilan, traiter
-from .marche import BUDGET
+from .marche import BUDGET, type_article
 from .requete import comprendre
 from .scoring import normaliser
 
@@ -43,6 +43,13 @@ def en_clair(texte: str) -> str:
     texte = html.unescape(re.sub(r"<[^>]+>", "", texte))
     texte = re.sub(r"^Recherche n° \S+ : ", "", texte)
     return texte[:1].upper() + texte[1:]
+
+
+def proches(b: Bilan) -> list:
+    """Faute de bonnes affaires, les annonces qui s'en approchent : jamais plus chères que
+    d'habitude, et sans prix habituel seulement si l'on sait de quel article il s'agit."""
+    return [(a, ev) for a, ev in autres(b)
+            if (ev.remise >= 0 if ev else type_article(a.titre, a.marque))]
 
 
 class ClientSite:
@@ -240,7 +247,7 @@ class Site:
         bilan.envoyees = len(faites)
         reste = []
         if len(faites) < ASSEZ_D_AFFAIRES:
-            reste = self._offres(r, vue, self._choisir(bilan, vue, autres), "autre")
+            reste = self._offres(r, vue, self._choisir(bilan, vue, proches), "autre")
         message = premier_bilan(bilan).replace("que je t'ai envoyée", "vérifiée")
         self._deposer(reste, self._ecartees(r, vue),
                       vinted_ok=not isinstance(bilan.erreur, VintedInjoignable),
