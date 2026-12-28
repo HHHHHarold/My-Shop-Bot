@@ -145,7 +145,8 @@ class Site:
         self._preparer(etat)
         erreur = None
         # Au démarrage ou après une veille du Mac, on rattrape ce qui a été manqué.
-        coupure = time.monotonic() - self._dernier_passage > RATTRAPAGE_S
+        # Heure réelle : time.monotonic s'arrête quand un Mac dort.
+        coupure = time.time() - self._dernier_passage > RATTRAPAGE_S
         for r in etat["recherches"]:
             if not r["active"] or self.utilisateurs[r["utilisateur"]].get("pause"):
                 continue
@@ -159,7 +160,7 @@ class Site:
                 break
         injoignable = isinstance(erreur, VintedInjoignable)
         if not injoignable:
-            self._dernier_passage = time.monotonic()
+            self._dernier_passage = time.time()
         self._deposer([], [], passage=not injoignable, vinted_ok=not injoignable)
         if etat["recherches"]:
             self.veilleur._noter(erreur, deja_dit=False)

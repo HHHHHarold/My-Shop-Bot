@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from bot import serveur
-from bot.collecte import Annonce, VintedBloque
+from bot.collecte import Annonce, VintedBloque, VintedInjoignable
 from bot.confiance import Vendeur
 from bot.config import Recherche
 from bot.db import Base
@@ -275,6 +275,20 @@ def test_vinted_en_panne_on_previent_et_on_n_insiste_pas(monter):
     m.site.repondre()
     assert fs.recus[1]["reponses"][0]["statut"] == "echec"
     assert len(m.vinted.lectures) == lectures
+
+
+def test_une_coupure_de_reseau_n_arrete_pas_la_veille_des_heures(monter):
+    """Vu en vrai : au réveil du Mac, le réseau manquait et le bot refusait ensuite toute demande."""
+    fs = FauxSite([recherche()], [demande("verifier", recherche_id=None)])
+    m = monter(fs, [annonce(50, 40)])
+    lire = m.vinted.rechercher
+    m.vinted.rechercher = lambda *a: (_ for _ in ()).throw(VintedInjoignable("réseau"))
+    for _ in range(5):
+        m.site.passer()
+    assert m.site.veilleur.attente <= 60
+    m.vinted.rechercher = lire
+    m.site.repondre()
+    assert fs.recus[-1]["reponses"][0]["statut"] == "faite"
 
 
 def test_une_reponse_perdue_n_est_pas_recalculee_en_boucle(monter):
