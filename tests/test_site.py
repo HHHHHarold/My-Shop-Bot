@@ -309,3 +309,20 @@ def test_la_cle_ne_part_qu_en_https():
 
 def test_en_clair():
     assert en_clair("Recherche n° 7 : <b>rien</b> &amp; plus") == "Rien & plus"
+
+
+def test_telegram_se_tait_quand_le_site_est_relie(monter):
+    fs = FauxSite([recherche()])
+    m = monter(fs, [annonce(50, 40)], panne=True)
+    c = SimpleNamespace(site_url="https://site", cle_bot="cle")
+    serveur.couper_alertes(SimpleNamespace(site_url="", cle_bot=""), m.base)
+    assert m.base.lire("pause") != "1"  # sans site, Telegram reste le seul canal
+    serveur.couper_alertes(c, m.base)
+    m.site.passer()
+    m.vinted.panne = False
+    m.site.passer()
+    assert m.dits == []  # ni la panne ni le retour de Vinted
+    assert any(e["offres"] for e in fs.recus)  # mais le site, lui, reçoit ses offres
+    m.base.ecrire("pause", "0")  # « Relancer les alertes »
+    serveur.couper_alertes(c, m.base)
+    assert m.base.lire("pause") == "0"

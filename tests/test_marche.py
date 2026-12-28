@@ -157,3 +157,17 @@ def test_lots_et_articles_abimes_a_part(lancer, titre):
     evs, b = lancer(Vinted({"Margiela": [annonce(1, titre, 20), annonce(2, "Pull", 50), *normaux]}))
     assert evs.get(1) is None and b.ids_envoyes == {2}
     assert fiabiliser(annonce(1, "Pull", 50), [annonce(i, titre, 20) for i in range(50, 60)], 8) == []
+
+
+@pytest.mark.parametrize("titre, marque, attendu", [
+    ("Satisfy Running Gloves", "SATISFY", "gants"),  # vu en vrai, comparé à des baskets
+    ("Satisfy running", "SATISFY", None),
+    ("Chaussures de running Satisfy", "SATISFY", "baskets"),
+    ("Satisfy PeaceShell Trail Cap", "SATISFY", "casquette"),
+    ("Capuche Barbour pour veste", "Barbour", "capuche"),
+    ("Veste Barbour avec capuche", "Barbour", "veste"),
+    ("Barbour dog coat", "Barbour", "manteau pour chien"),
+    ("Doublure Barbour gilet", "Barbour", "doublure"),
+])
+def test_ne_pas_confondre_avec_une_piece_plus_chere(titre, marque, attendu):
+    assert type_article(titre, marque) == attendu

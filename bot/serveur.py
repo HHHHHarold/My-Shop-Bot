@@ -60,9 +60,12 @@ def version() -> str:
         return ""
 
 
-def dire(c, texte: str, clavier: dict | None = None, repond_a: int | None = None):
+def dire(c, texte: str, clavier: dict | None = None, repond_a: int | None = None,
+         muet: bool = False):
     envoi = {"chat_id": c.telegram_chat_id, "disable_web_page_preview": True,
              "reply_markup": clavier}
+    if muet:  # le message arrive sans sonner
+        envoi["disable_notification"] = True
     if repond_a:
         envoi["reply_parameters"] = {"message_id": repond_a, "allow_sending_without_reply": True}
     if appeler(c.telegram_token, "sendMessage", text=texte, parse_mode="HTML", **envoi) is None:
@@ -96,6 +99,7 @@ class Veilleur:
     def _noter(self, erreur, deja_dit: bool):
         """Prévient une seule fois quand Vinted ne répond plus, et une fois quand ça revient."""
         en_panne = self.base.lire("panne_vinted") == "1"
+        deja_dit = deja_dit or self.base.lire("pause") == "1"
         if isinstance(erreur, VintedInjoignable):
             if isinstance(erreur, VintedBloque):  # insister prolongerait le refus
                 self.attente = min(max(self.attente * 2, ATTENTE_PANNE_MIN), ATTENTE_PANNE_MAX)
@@ -110,7 +114,8 @@ class Veilleur:
             self.attente = self.intervalle
             if en_panne:
                 self.base.ecrire("panne_vinted", "0")
-                dire(self.c, "Vinted répond à nouveau, je reprends la surveillance.")
+                if self.base.lire("pause") != "1":
+                    dire(self.c, "Vinted répond à nouveau, je reprends la surveillance.")
 
     def fiables(self, b, liste, nombre: int, depart: int = 0,
                 confiance: Confiance | None = None, sauf=frozenset()) -> list:
@@ -243,7 +248,16 @@ def relier_site(c, veilleur: Veilleur) -> Site | None:
 def annoncer_site(c, site: Site):
     """Au démarrage, dit sur Telegram si le site est bien relié, et sinon pourquoi."""
     souci = site.tester()
-    dire(c, f"Le site n'est pas relié : {souci}" if souci else "Le site Ma Veille est relié.")
+    dire(c, f"Le site n'est pas relié : {souci}" if souci else "Le site Ma Veille est relié.",
+         muet=not souci)
+
+
+def couper_alertes(c, base: Base):
+    """Avec le site relié, Telegram se tait. Une seule fois : ensuite, le bouton
+    « Relancer les alertes » garde le dernier mot."""
+    if getattr(c, "site_url", "") and getattr(c, "cle_bot", "") and not base.lire("alertes_coupees"):
+        base.ecrire("pause", "1")
+        base.ecrire("alertes_coupees", "1")
 
 
 def sans_casse(travail):
@@ -343,6 +357,7 @@ def main():
         raise SystemExit("TELEGRAM_BOT_TOKEN ou TELEGRAM_CHAT_ID manquant dans .env")
 
     base = Base(c.db_path)
+    couper_alertes(c, base)
     # lancer.command fournit ce chemin : y créer un fichier demande une mise à jour.
     relance = os.getenv("BOT_FICHIER_RELANCE", "")
     conv = Conversation(base, mise_a_jour=bool(relance))
@@ -352,7 +367,7 @@ def main():
     appeler(c.telegram_token, "setMyCommands", commands=COMMANDES)
     dire(c, f"Je suis en route (version {version() or 'inconnue'}). "
             "Tout se passe avec les boutons en bas de l'écran.",
-         claviers.menu(base.lire("pause") == "1"))
+         claviers.menu(base.lire("pause") == "1"), muet=base.lire("pause") == "1")
     log.info("Bot démarré, en attente des messages Telegram")
 
     decalage = None

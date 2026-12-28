@@ -146,7 +146,7 @@ SITE_URL=https://adresse-du-site
 CLE_BOT=la-meme-cle-que-le-secret-CLE_BOT-du-site
 ```
 
-La clé fait au moins 24 caractères et ne se partage jamais. À chaque passage, le bot lit les recherches des utilisateurs du site et y dépose leurs bonnes affaires. Une recherche lancée sur le site montre ses résultats au fur et à mesure. Entre deux passages, le bot regarde toutes les 15 secondes si quelqu'un attend une réponse. Au démarrage, il dit sur Telegram si le site est bien relié. Les recherches et favoris du site et ceux de Telegram restent séparés. Sans ces deux lignes, rien ne change.
+La clé fait au moins 24 caractères et ne se partage jamais. À chaque passage, le bot lit les recherches des utilisateurs du site et y dépose leurs bonnes affaires. Une recherche lancée sur le site montre ses résultats au fur et à mesure. Entre deux passages, le bot regarde toutes les 15 secondes si quelqu'un attend une réponse. Au démarrage, il dit sur Telegram si le site est bien relié. Au premier lancement avec le site, les alertes Telegram se mettent en pause : le bouton « Relancer les alertes » les remet. Les recherches et favoris du site et ceux de Telegram restent séparés. Sans ces deux lignes, rien ne change.
 
 ## Pour les curieux
 
