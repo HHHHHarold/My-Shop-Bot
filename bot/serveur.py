@@ -19,7 +19,7 @@ from . import config as cfg
 from .bilan import (affaires, alerte_panne, autre_taille, autres, bilan_general, premier_bilan,
                     suite, toutes)
 from .claviers import Reponse
-from .collecte import ClientVinted, VintedInjoignable
+from .collecte import ClientVinted, VintedBloque, VintedInjoignable
 from .confiance import Confiance
 from .conversation import (MAINTENANT, MISE_A_JOUR, AutreTaille, Conversation, VoirAnnonces,
                            resume)
@@ -43,6 +43,7 @@ BOUTON_INCONNU = "Ce bouton ne marche plus. Sers-toi du menu en bas."
 ANNONCES_MONTREES = 3  # après « Vérifier maintenant » ou « Autre taille »
 ANNONCES_PAR_LOT = 5   # après « Voir les annonces »
 PAGES_PREMIERE_FOIS = 3  # une nouvelle recherche remonte plus loin que les nouveautés
+ATTENTE_RESEAU = 60  # une coupure de réseau (Mac qui se réveille) passe vite
 ATTENTE_PANNE_MIN = 30 * 60
 ATTENTE_PANNE_MAX = 4 * 3600
 
@@ -96,7 +97,10 @@ class Veilleur:
         """Prévient une seule fois quand Vinted ne répond plus, et une fois quand ça revient."""
         en_panne = self.base.lire("panne_vinted") == "1"
         if isinstance(erreur, VintedInjoignable):
-            self.attente = min(max(self.attente * 2, ATTENTE_PANNE_MIN), ATTENTE_PANNE_MAX)
+            if isinstance(erreur, VintedBloque):  # insister prolongerait le refus
+                self.attente = min(max(self.attente * 2, ATTENTE_PANNE_MIN), ATTENTE_PANNE_MAX)
+            else:
+                self.attente = min(self.intervalle, ATTENTE_RESEAU)
             log.warning("Vinted injoignable, prochain essai dans %d min", self.attente // 60)
             if not en_panne:
                 self.base.ecrire("panne_vinted", "1")
@@ -258,9 +262,9 @@ def boucle_vinted(c, demandes: queue.Queue):
     site = relier_site(c, veilleur)
     if site:
         sans_casse(lambda: annoncer_site(c, site))
-    derniere = float("-inf")
+    derniere = float("-inf")  # heure réelle : time.monotonic s'arrête quand un Mac dort
     while True:
-        reste = max(0.0, derniere + veilleur.attente - time.monotonic())
+        reste = max(0.0, derniere + veilleur.attente - time.time())
         try:
             demande = demandes.get(timeout=min(reste, SONDAGE_S) if site else reste)
         except queue.Empty:
@@ -274,7 +278,7 @@ def boucle_vinted(c, demandes: queue.Queue):
             veilleur.passe_complete(demandee=demande == MAINTENANT)
             if site:
                 sans_casse(site.passer)
-            derniere = time.monotonic()
+            derniere = time.time()
         elif isinstance(demande, AutreTaille):
             veilleur.autre_taille(demande)
         elif isinstance(demande, VoirAnnonces):
