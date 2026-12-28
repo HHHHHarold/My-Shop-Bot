@@ -6,8 +6,10 @@ import pytest
 from bot import serveur
 from bot.collecte import Annonce, VintedBloque
 from bot.confiance import Vendeur
+from bot.config import Recherche
 from bot.db import Base
-from bot.site import ClientSite, Site, en_clair
+from bot.main import Bilan
+from bot.site import ClientSite, Site, en_clair, proches
 
 REGLAGES = {"min_comparables": 5, "seuil_remise": 0.30}
 
@@ -203,7 +205,12 @@ def test_le_complement_ne_montre_ni_trop_cher_ni_hors_sujet(monter):
     monter(fs, [annonce(60, 150), annonce(61, 5, "Produit"), annonce(62, 45, "Casquette"),
                 annonce(63, 90)]).site.repondre()
     vus = {o["vinted_id"] for o in fs.recus[-1]["offres"]}
-    assert {"62", "63"} <= vus and not {"60", "61"} & vus
+    assert "63" in vus and not {"60", "61"} & vus
+    connue = SimpleNamespace(remise=-0.38, bonne_affaire=False)
+    bilan = Bilan(Recherche("Barbour"), candidates=[
+        (annonce(60, 90), connue), (annonce(61, 5, "Produit"), None),
+        (annonce(62, 45, "Casquette"), None)])
+    assert [a.id for a, _ in proches(bilan)] == [62]
 
 
 def test_les_resultats_arrivent_au_fur_et_a_mesure(monter):
