@@ -10,6 +10,7 @@ doute, il n'y a pas de prix habituel, donc pas d'alerte.
 import logging
 import re
 from collections import Counter
+from functools import lru_cache
 from statistics import median, quantiles
 
 from .apprentissage import mots_distinctifs
@@ -68,9 +69,11 @@ SANS_INTERET = set("noir noire black blanc blanche white bleu bleue blue navy ma
 
 BUDGET = 6           # requêtes de prix par recherche et par passage, pour ménager Vinted
 ASSEZ = 25           # au-delà, les annonces déjà lues suffisent
+ASSEZ_MODELE = 12    # pour un modèle précis
 FRAICHEUR_H = 24     # un prix habituel est redemandé au plus une fois par jour
 MIN_TYPE = 8         # annonces nécessaires pour tout un type d'article
 MIN_MODELE = 5       # et pour un modèle précis
+MODELE_REPETE = 3    # un mot vu dans autant de titres de la marque désigne sans doute un modèle
 PAR_VENDEUR = 2      # un vendeur ne fait pas le marché à lui seul
 ABERRANT = 3         # on écarte les prix 3 fois au-dessus ou au-dessous du prix médian
 DISPERSION_MAX = 2.5  # au-delà, le groupe mélange des articles trop différents
@@ -90,6 +93,7 @@ def _mots_des_types() -> dict[str, str]:
 MOTS_DES_TYPES = _mots_des_types()
 
 
+@lru_cache(maxsize=50_000)
 def type_article(titre: str, marque: str = "") -> str | None:
     """« Chaussettes Tabi Maison Margiela » -> chaussettes. None si le titre ne le dit pas."""
     texte = f" {normaliser(titre)} "
@@ -163,12 +167,24 @@ def _pluriel(nom: str) -> str:
     return PLURIELS.get(nom) or (nom if nom.endswith("s") else nom + "s")
 
 
+def _d_un_seul_type(annonces: list, connus: int = 0) -> list:
+    """Ces annonces sans celles d'un autre type, ou rien si les types sont trop mélangés.
+    connus : nombre de titres qui doivent nommer ce type pour que l'on soit sûr."""
+    types = Counter(type_article(a.titre, a.marque) for a in annonces)
+    types.pop(None, None)
+    principal, nombre = types.most_common(1)[0] if types else (None, 0)
+    if nombre < max(connus, 0.8 * types.total()):
+        return []
+    return [a for a in annonces if type_article(a.titre, a.marque) in (None, principal)]
+
+
 class Marche:
     """Trouve les annonces auxquelles comparer un prix, pendant une recherche."""
 
-    def __init__(self, base, client):
+    def __init__(self, base, client, budget: int = BUDGET):
         self.base, self.client = base, client
-        self.budget = BUDGET
+        self.budget = budget
+        self._lus: dict[str, list] = {}  # évite de relire la base pour chaque annonce
         self.erreur: ErreurCollecte | None = None
 
     def comparables(self, annonce, variante, lues: list) -> tuple[list, str]:
@@ -187,18 +203,31 @@ class Marche:
         return self._affiner(annonce, nom, list(semblables.values()))
 
     def _sans_type(self, annonce, variante, meme_marque) -> tuple[list, str]:
-        """Titre sans type (« Barbour Beaufort ») : comparable seulement si la recherche vise
-        un modèle précis et que ses résultats sont presque tous du même type."""
+        """Titre sans type (« Barbour Beaufort ») : comparable seulement si la recherche ou le
+        titre nomme un modèle, et que ce modèle est presque toujours du même type."""
         marque = normaliser(annonce.marque).split()
         if all(m in marque for m in normaliser(variante.reste).split()):
-            return [], ""
-        types = Counter(type_article(a.titre, a.marque) for a in meme_marque)
-        types.pop(None, None)
-        principal, nombre = types.most_common(1)[0] if types else (None, 0)
-        if nombre < 0.8 * types.total():
-            return [], ""
-        groupe = [a for a in meme_marque if type_article(a.titre, a.marque) in (None, principal)]
-        return fiabiliser(annonce, groupe, MIN_TYPE), variante.reste
+            return self._par_modele(annonce, meme_marque)
+        return fiabiliser(annonce, _d_un_seul_type(meme_marque), MIN_TYPE), variante.reste
+
+    def _par_modele(self, annonce, meme_marque: list) -> tuple[list, str]:
+        """Recherche sur la marque seule : le titre « Barbour Bedale » se compare aux Bedale."""
+        resultat, meilleure = ([], ""), float("inf")
+        for mot in mots_distinctifs(annonce.titre, annonce.marque):
+            if mot in SANS_INTERET or mot in MOTS_DES_TYPES:
+                continue
+            groupe = [a for a in meme_marque if contient_mot(a.titre, mot)]
+            if len(groupe) < MODELE_REPETE:
+                continue
+            if len(groupe) < ASSEZ_MODELE:
+                lues = {a.id: a for a in groupe}
+                lues |= {a.id: a for a in self._chercher_modele(mot, annonce.marque)}
+                groupe = list(lues.values())
+            groupe = fiabiliser(annonce, _d_un_seul_type(groupe, connus=2), MIN_TYPE)
+            if groupe and dispersion(groupe) < meilleure:
+                meilleure = dispersion(groupe)
+                resultat = groupe, f"{annonce.marque} « {mot} »"
+        return resultat
 
     def _affiner(self, annonce, nom: str, semblables: list) -> tuple[list, str]:
         """Tout le type d'article, ou un modèle précis (« Tabi », « Replica ») si ses prix sont
@@ -218,20 +247,31 @@ class Marche:
         return resultat
 
     def _chercher(self, nom: str, marque: str) -> list:
-        cle = f"{nom}|{normaliser(marque)}"
+        return self._lire(f"{nom}|{normaliser(marque)}", nom, marque,
+                          lambda a: type_article(a.titre, a.marque) == nom)
+
+    def _chercher_modele(self, mot: str, marque: str) -> list:
+        return self._lire(f"modele:{mot}|{normaliser(marque)}", mot, marque,
+                          lambda a: contient_mot(a.titre, mot))
+
+    def _lire(self, cle: str, mots: str, marque: str, garder) -> list:
+        """Les annonces de la marque pour ces mots, demandées à Vinted une fois par jour."""
+        if cle in self._lus:
+            return self._lus[cle]
         connues = self.base.marche(cle, FRAICHEUR_H)
         if connues is not None:
+            self._lus[cle] = connues
             return connues
         if self.budget <= 0 or self.erreur:
             return []
         self.budget -= 1
         try:
-            lues = self.client.rechercher(f"{nom} {marque}", 96)
+            lues = self.client.rechercher(f"{mots} {marque}", 96)
         except ErreurCollecte as e:
             log.warning("Prix habituel non lu : %s", e)
             self.erreur = e
             return []
-        trouvees = [a for a in lues if normaliser(a.marque) == normaliser(marque)
-                    and type_article(a.titre, a.marque) == nom]
+        trouvees = [a for a in lues if normaliser(a.marque) == normaliser(marque) and garder(a)]
         self.base.garder_marche(cle, trouvees)
+        self._lus[cle] = trouvees
         return trouvees

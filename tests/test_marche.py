@@ -97,6 +97,22 @@ def test_titre_sans_type_dans_une_recherche_precise(lancer):
     assert evs[1].prix_marche == 100
 
 
+def test_marque_seule_un_titre_sans_type_est_compare_a_son_modele(lancer):
+    """« Barbour Bedale » dans une recherche « Barbour » : comparé aux Bedale, pas aux autres."""
+    def b(i, titre, prix):
+        return annonce(i, titre, prix, "Barbour")
+    vinted = Vinted({
+        "Barbour": [b(1, "Barbour Bedale", 60), b(2, "Bedale", 118), b(3, "Bedale vert", 121),
+                    b(4, "Barbour homme", 20), b(5, "Barbour Ashby", 30)],
+        "bedale Barbour": [b(20 + i, "Veste Bedale" if i % 2 else "Bedale", 120)
+                           for i in range(10)] + [b(40, "Casquette Bedale", 15)]})
+    evs, bilan = lancer(vinted, "Barbour")
+    assert evs[1].prix_marche == 120 and evs[1].reference == "Barbour « bedale »"
+    assert evs[4] is None and evs[5] is None  # rien de sûr : pas de prix habituel
+    assert bilan.ids_envoyes == {1}
+    assert vinted.demandes == ["Barbour", "bedale Barbour"]
+
+
 def test_blocage_pendant_la_lecture_des_prix(lancer):
     vinted = Vinted({"Margiela": [annonce(1, "Sac", 9), annonce(2, "Parfum", 9)],
                      "sac Maison Margiela": VintedBloque("403")})

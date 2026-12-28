@@ -236,6 +236,12 @@ def relier_site(c, veilleur: Veilleur) -> Site | None:
         return None
 
 
+def annoncer_site(c, site: Site):
+    """Au démarrage, dit sur Telegram si le site est bien relié, et sinon pourquoi."""
+    souci = site.tester()
+    dire(c, f"Le site n'est pas relié : {souci}" if souci else "Le site Ma Veille est relié.")
+
+
 def sans_casse(travail):
     """Un souci avec le site ne doit jamais arrêter la surveillance pour Telegram."""
     try:
@@ -250,6 +256,8 @@ def boucle_vinted(c, demandes: queue.Queue):
     veilleur = Veilleur(c, Base(c.db_path),  # connexion propre à ce fil
                         ClientVinted(c.domaine, c.reglages.get("pause_entre_requetes_s", 6)))
     site = relier_site(c, veilleur)
+    if site:
+        sans_casse(lambda: annoncer_site(c, site))
     derniere = float("-inf")
     while True:
         reste = max(0.0, derniere + veilleur.attente - time.monotonic())
@@ -261,6 +269,8 @@ def boucle_vinted(c, demandes: queue.Queue):
                 sans_casse(site.repondre)
                 continue
         if demande is None or demande == MAINTENANT:
+            if site:  # quelqu'un attend peut-être une réponse : il passe avant la surveillance
+                sans_casse(site.repondre)
             veilleur.passe_complete(demandee=demande == MAINTENANT)
             if site:
                 sans_casse(site.passer)

@@ -19,14 +19,21 @@ from .config import Recherche
 from .confiance import FRAICHEUR_H
 from .conversation import resume
 from .main import Bilan, traiter
+from .marche import BUDGET
 from .requete import comprendre
 from .scoring import normaliser
 
 log = logging.getLogger(__name__)
 
-SONDAGE_S = 30     # le site a-t-il une demande ? lecture très légère
+SONDAGE_S = 15     # le site a-t-il une demande ? lecture très légère
 PAGES = 3          # une demande remonte plus loin que les nouveautés
+PAR_PAGE = 96      # autant de requêtes, deux fois plus d'annonces lues
 PAR_RECHERCHE = 8  # au-delà, vérifier les vendeurs prendrait plus de deux minutes
+PAR_ENVOI = 2      # une recherche lancée sur le site montre ses résultats au fur et à mesure
+AFFAIRES_MAX = 16  # nouvelles bonnes affaires vérifiées pour une demande
+ASSEZ_D_AFFAIRES = 4  # en dessous, on montre aussi d'autres annonces
+BUDGET_PRIX = 10   # requêtes de prix habituels quand quelqu'un attend le résultat
+RATTRAPAGE_S = 1800  # après une coupure plus longue, la surveillance remonte plus loin
 REESSAI_S = 600    # une réponse que le site n'a pas reçue n'est pas recalculée tout de suite
 LOT = 100          # maximum accepté par le site en un envoi
 
@@ -43,6 +50,7 @@ class ClientSite:
         if not url.startswith("https://"):
             raise ValueError("SITE_URL doit commencer par https://")
         self.url, self.cle = url.rstrip("/") + "/api/public/synchro", cle
+        self.souci = ""
 
     def echanger(self, **corps) -> dict | None:
         """None si le site ne répond pas : on réessaiera au prochain passage."""
@@ -50,10 +58,14 @@ class ClientSite:
             r = requests.post(self.url, json=corps, headers={"X-Cle-Bot": self.cle},
                               timeout=30, allow_redirects=False)
             if r.status_code == 200:
+                self.souci = ""
                 return r.json()
+            self.souci = ("il refuse la clé. Elle doit être la même dans Lovable et sur ce Mac."
+                          if r.status_code == 401 else f"il répond une erreur ({r.status_code}).")
             log.error("Le site a refusé l'échange (%s)%s", r.status_code,
                       " : vérifie CLE_BOT" if r.status_code == 401 else "")
         except (requests.RequestException, ValueError) as e:
+            self.souci = "il ne répond pas."
             log.error("Site injoignable (%s)", type(e).__name__)
         return None
 
@@ -108,7 +120,14 @@ class Site:
     def __init__(self, veilleur, client_site: ClientSite):
         self.veilleur, self.site = veilleur, client_site
         self._traitees: dict[str, float] = {}    # demande -> heure du dernier essai
-        self._envoyees: dict[tuple, tuple] = {}  # évite de renvoyer la même offre à chaque passage
+        # Évite de renvoyer à chaque passage la même offre ou la même annonce écartée.
+        self._envoyees: dict[tuple, tuple] = {}
+        self._ecartees_vues: set[tuple] = set()
+        self._dernier_passage = float("-inf")
+
+    def tester(self) -> str:
+        """Vide si le site répond, sinon l'explication."""
+        return "" if self.site.echanger(leger=True) is not None else self.site.souci
 
     # --- appelé par la boucle du bot
     def passer(self):
@@ -117,18 +136,24 @@ class Site:
         if etat is None:
             return
         self._preparer(etat)
-        erreur, offres, ecartees = None, [], []
+        erreur = None
+        # Au démarrage ou après une veille du Mac, on rattrape ce qui a été manqué.
+        coupure = time.monotonic() - self._dernier_passage > RATTRAPAGE_S
         for r in etat["recherches"]:
             if not r["active"] or self.utilisateurs[r["utilisateur"]].get("pause"):
                 continue
-            bilan, choix, vue = self._chercher(r, affaires, pages=1)
-            offres += self._offres(r, vue, choix, nouvelles=True)
-            ecartees += self._ecartees(r, vue)
+            bilan, vue = self._lire(r, pages=PAGES if coupure else 1)
+            choix = self._choisir(bilan, vue, affaires, sauf=self._connues(r, bilan))
+            offres, ecartees = self._offres(r, vue, choix), self._ecartees(r, vue)
+            if offres or ecartees:  # tout de suite, sans attendre les recherches suivantes
+                self._deposer(offres, ecartees)
             erreur = bilan.erreur
             if isinstance(erreur, VintedInjoignable):
                 break
         injoignable = isinstance(erreur, VintedInjoignable)
-        self._deposer(offres, ecartees, passage=not injoignable, vinted_ok=not injoignable)
+        if not injoignable:
+            self._dernier_passage = time.monotonic()
+        self._deposer([], [], passage=not injoignable, vinted_ok=not injoignable)
         if etat["recherches"]:
             self.veilleur._noter(erreur, deja_dit=False)
 
@@ -171,37 +196,71 @@ class Site:
             self._deposer([], [], reponses=[self._reponse(
                 d, "Cette recherche n'existe plus.", ok=False)])
             return
+        if d["genre"] in ("premiere", "annonces"):
+            self._chercher_en_direct(d, r)
+            return
         if d["genre"] == "autre_taille":
             r = {**r, "tailles": [d["taille"]], "texte": self._texte_precis(r["texte"], d)}
-        liste = {"autres": autres, "autre_taille": toutes}.get(d["genre"], affaires)
+        liste = autres if d["genre"] == "autres" else toutes
         # « Autres annonces » : à chaque demande, les suivantes.
         deja = {vid for u, vid, genre in self._envoyees
                 if u == r["utilisateur"] and genre == "autre"} if d["genre"] == "autres" else set()
-        bilan, choix, vue = self._chercher(r, liste, sauf=deja)
-        bilan.envoyees = len(choix)
-        message = {
-            "premiere": lambda: premier_bilan(bilan),
-            "autre_taille": lambda: autre_taille(bilan, len(choix)).replace(
-                "au-dessus", "ici"),
-        }.get(d["genre"], lambda: suite(bilan, liste(bilan), len(
-            [1 for a, _ in liste(bilan) if a.id in deja]), len(choix), d["genre"] == "autres"
-        ).partition("\n")[2])()
-        genre = "autre" if d["genre"] in ("autres", "autre_taille") else "affaire"
-        demande = d["id"] if d["genre"] == "autre_taille" else None
+        bilan, vue = self._lire(r)
+        choix = self._choisir(bilan, vue, liste, sauf=deja)
+        if d["genre"] == "autre_taille":
+            message = autre_taille(bilan, len(choix)).replace("au-dessus", "ici")
+            demande = d["id"]
+        else:
+            vues = sum(a.id in deja for a, _ in autres(bilan))
+            message = suite(bilan, autres(bilan), vues, len(choix), True).partition("\n")[2]
+            demande = None
         injoignable = bool(bilan.erreur and not bilan.lues)
         self._deposer(
-            self._offres(r, vue, choix, genre, demande), self._ecartees(r, vue),
+            self._offres(r, vue, choix, "autre", demande), self._ecartees(r, vue),
             vinted_ok=not isinstance(bilan.erreur, VintedInjoignable),
-            reponses=[self._reponse(d, message, ok=not injoignable)],
-            bilans=[{"recherche_id": r["id"], "message": en_clair(message)[:1000]}]
-            if d["genre"] == "premiere" else [])
+            reponses=[self._reponse(d, message, ok=not injoignable)])
         self.veilleur._noter(bilan.erreur, deja_dit=True)
+
+    def _chercher_en_direct(self, d: dict, r: dict):
+        """Une recherche lancée sur le site : ses résultats arrivent au fur et à mesure."""
+        self._raconter(r, "Je lis les annonces sur Vinted.")
+        bilan, vue = self._lire(r, budget=BUDGET_PRIX)
+        total = len(affaires(bilan))
+        if total:
+            self._raconter(r, f"{len(bilan.correspondent)} annonces lues, "
+                              f"{compte_affaires(total)} à vérifier.")
+        faites, nouvelles, connues = set(), 0, self._connues(r, bilan)
+        while nouvelles < AFFAIRES_MAX:
+            choix = self._choisir(bilan, vue, affaires, PAR_ENVOI, faites)
+            if not choix:
+                break
+            faites |= {a.id for a, _ in choix}
+            nouvelles += sum(a.id not in connues for a, _ in choix)
+            self._deposer(self._offres(r, vue, choix), [])
+        bilan.envoyees = len(faites)
+        reste = []
+        if len(faites) < ASSEZ_D_AFFAIRES:
+            reste = self._offres(r, vue, self._choisir(bilan, vue, autres), "autre")
+        message = premier_bilan(bilan).replace("que je t'ai envoyée", "vérifiée")
+        self._deposer(reste, self._ecartees(r, vue),
+                      vinted_ok=not isinstance(bilan.erreur, VintedInjoignable),
+                      reponses=[self._reponse(d, message, ok=bool(bilan.lues or not bilan.erreur))],
+                      bilans=[self._bilan(r, message)])
+        self.veilleur._noter(bilan.erreur, deja_dit=True)
+
+    @staticmethod
+    def _bilan(r: dict, message: str) -> dict:
+        return {"recherche_id": r["id"], "message": en_clair(message)[:1000]}
+
+    def _raconter(self, r: dict, message: str):
+        self._deposer([], [], bilans=[self._bilan(r, message)])
 
     def _verifier(self, d: dict, recherches: list[dict]):
         """« Vérifier maintenant » : une ligne par recherche."""
         offres, ecartees, lignes, total, erreur = [], [], [], 0, None
         for r in recherches:
-            bilan, choix, vue = self._chercher(r, affaires, pages=1)
+            bilan, vue = self._lire(r, pages=1)
+            choix = self._choisir(bilan, vue, affaires)
             erreur = bilan.erreur
             if isinstance(erreur, VintedInjoignable):
                 break
@@ -245,28 +304,38 @@ class Site:
         self.ignorees = defaultdict(list)
         for x in etat["ignorees"]:
             self.ignorees[x["utilisateur"]].append(x)
+        self.recherches = {r["id"] for r in etat["recherches"]}
         self.memoire = Memoire(self.veilleur.client)
 
-    def _chercher(self, r: dict, liste, pages: int = PAGES, sauf=frozenset()
-                  ) -> tuple[Bilan, list, BaseUtilisateur]:
+    def _lire(self, r: dict, pages: int = PAGES, budget: int = BUDGET
+              ) -> tuple[Bilan, BaseUtilisateur]:
         filtres = {"plafond": r.get("plafond"), "mots": r.get("mots_exclus") or []}
         recherche = Recherche(r["texte"], r["tailles"], r["prix_max"], r["etat_min"], r["id"],
                               filtres)
         vue = BaseUtilisateur(self.veilleur.base, self.utilisateurs[r["utilisateur"]],
                               self.ignorees[r["utilisateur"]])
-        bilan = traiter(self.veilleur.c, vue, self.memoire, recherche, pages=pages,
-                        alerter=False)
-        choix = self.veilleur.pour(vue, self.memoire).fiables(
-            bilan, liste, PAR_RECHERCHE, sauf=sauf)
-        return bilan, choix, vue
+        return traiter(self.veilleur.c, vue, self.memoire, recherche, pages=pages,
+                       alerter=False, nombre=PAR_PAGE, budget=budget), vue
+
+    def _choisir(self, bilan: Bilan, vue, liste, nombre: int = PAR_RECHERCHE,
+                 sauf=frozenset()) -> list:
+        return self.veilleur.pour(vue, self.memoire).fiables(bilan, liste, nombre, sauf=sauf)
+
+    def _connues(self, r: dict, bilan: Bilan) -> set[int]:
+        """Les bonnes affaires que cette personne a déjà reçues, au même prix. Elles ne doivent
+        pas prendre la place d'une nouvelle."""
+        connues = set()
+        for a, _ in affaires(bilan):
+            prix, recherche = self._envoyees.get((r["utilisateur"], a.id, "affaire"), (None, None))
+            # Une recherche supprimée a emporté ses offres : elles sont à redonner.
+            if prix == a.prix and recherche in self.recherches:
+                connues.add(a.id)
+        return connues
 
     def _offres(self, r: dict, vue, choix: list, genre: str = "affaire",
-                demande: str | None = None, nouvelles: bool = False) -> list[dict]:
+                demande: str | None = None) -> list[dict]:
         offres = []
         for a, ev in choix:
-            cle, prix = (r["utilisateur"], a.id, genre), (a.prix, ev.prix_marche, r["id"])
-            if nouvelles and self._envoyees.get(cle) == prix:
-                continue
             avis, note = vue.vendeur(a.vendeur_id, FRAICHEUR_H) or (None, None)
             photos = [p for p in ev.photos or [a.photo] if p.startswith("https://")]
             offres.append({
@@ -279,15 +348,15 @@ class Site:
                 "avertissement": ", ".join(ev.prudence)[:300],
                 "trouvee_le": datetime.now(timezone.utc).isoformat(),
                 **({"demande_id": demande} if demande else {}),
-                "_cle": (cle, prix)})
+                "_cle": ((r["utilisateur"], a.id, genre), (a.prix, r["id"]))})
         return offres
 
-    @staticmethod
-    def _ecartees(r: dict, vue: BaseUtilisateur) -> list[dict]:
+    def _ecartees(self, r: dict, vue: BaseUtilisateur) -> list[dict]:
         return [{"recherche_id": r["id"], "vinted_id": str(a.id),
                  "titre": (a.titre.strip() or "Sans titre")[:200],
                  "prix": a.prix, "url": a.url, "raisons": raisons}
-                for a, raisons in vue.ecartees_vues.values()]
+                for a, raisons in vue.ecartees_vues.values()
+                if (r["id"], str(a.id)) not in self._ecartees_vues]
 
     def _deposer(self, offres: list[dict], ecartees: list[dict], **reste):
         """Envoie par lots ; la conclusion part avec le dernier, quand tout est arrivé."""
@@ -307,5 +376,6 @@ class Site:
         if refusees:
             log.warning("Offres refusées par le site : %s", rep["refusees"][:5])
         # Retenues seulement une fois reçues : un envoi raté sera refait.
+        self._ecartees_vues.update((e["recherche_id"], e["vinted_id"]) for e in ecartees)
         self._envoyees.update(o["_cle"] for o in offres if o["vinted_id"] not in refusees)
         return True
