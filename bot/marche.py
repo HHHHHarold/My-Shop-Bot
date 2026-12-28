@@ -25,7 +25,10 @@ log = logging.getLogger(__name__)
 AUTRES_TYPES = {
     "chaussettes": "chaussette chaussettes socks sock socken calze calcetines",
     "parfum": "parfum parfums perfume fragrance cologne|eau de toilette|eau de parfum|edt|edp",
-    "baskets": "basket baskets sneaker sneakers tennis trainers|low top|high top|running",
+    # « running » seul ne dit rien : gants, short et casquette de course le portent aussi.
+    "baskets": "basket baskets sneaker sneakers tennis trainers|low top|high top"
+               "|chaussure de running|chaussures de running|chaussure running"
+               "|chaussures running|running shoes|running shoe",
     "bottes": "botte bottes bottine bottines boots boot stiefel stivali botas chelsea",
     "mocassins": "mocassin mocassins loafer loafers mocassini derby derbies richelieu",
     "sandales": "sandale sandales sandals sandal mule mules claquettes tongs espadrilles",
@@ -36,7 +39,9 @@ AUTRES_TYPES = {
     "portefeuille": "portefeuille wallet|porte cartes|porte carte|card holder|porte monnaie",
     "ceinture": "ceinture ceintures belt",
     "écharpe": "echarpe foulard scarf cheche etole schal",
-    "bonnet": "bonnet beanie casquette cap chapeau bob hat",
+    "bonnet": "bonnet bonnets beanie",
+    "casquette": "casquette casquettes cap caps",
+    "chapeau": "chapeau chapeaux bob hat|bucket hat",
     "gants": "gants gloves mitaines",
     "bijou": "bague ring collier necklace bracelet earrings bijou boucles pendentif broche",
     "lunettes": "lunettes sunglasses glasses",
@@ -55,10 +60,16 @@ AUTRES_TYPES = {
     "veste": "windbreaker anorak|coupe vent",
     "sweat": "sweat shirt",
 }
+# Une pièce détachée n'est pas une veste, même si son titre en nomme une. « Capuche Barbour pour
+# veste » commence par ce mot, « Veste Barbour avec capuche » non.
+PIECES = {m: nom for nom, mots in {
+    "capuche": "capuche hood", "doublure": "doublure liner", "housse": "housse",
+    "cire": "cire", "boutons": "bouton boutons buttons"}.items() for m in mots.split()}
+RE_CHIEN = re.compile(r" (pour chiens?|chiens?|dogs?) ")
 # Trop ambigus dans un titre français : musique, tissu, matière, pantalon allemand.
 AMBIGUS = {"rock", "jersey", "hose", "denim"}
 PLURIELS = {"sac": "sacs", "parfum": "parfums", "écharpe": "écharpes", "bonnet": "bonnets",
-            "bijou": "bijoux", "maillot de bain": "maillots de bain", "manteau": "manteaux",
+            "chapeau": "chapeaux", "bijou": "bijoux", "maillot de bain": "maillots de bain", "manteau": "manteaux",
             "trench": "trenchs"}
 # Ces mots ne disent rien du modèle.
 SANS_INTERET = set("noir noire black blanc blanche white bleu bleue blue navy marine rouge red vert "
@@ -103,6 +114,10 @@ def type_article(titre: str, marque: str = "") -> str | None:
     if marque:  # « Polo Ralph Lauren » est une marque, pas un polo
         texte = texte.replace(f" {normaliser(marque)} ", "  ")
     mots = texte.replace(" top etat ", " ").split()
+    if RE_CHIEN.search(texte):
+        return "manteau pour chien"
+    if mots and mots[0] in PIECES:
+        return PIECES[mots[0]]
     trouves, i = [], 0
     while i < len(mots):
         for n in (3, 2, 1):
@@ -268,6 +283,7 @@ class Marche:
             return self._lus[cle]
         connues = self.base.marche(cle, FRAICHEUR_H)
         if connues is not None:
+            connues = [a for a in connues if garder(a)]  # lues avec d'anciennes règles, peut-être
             self._lus[cle] = connues
             return connues
         if self.budget <= 0 or self.erreur:
