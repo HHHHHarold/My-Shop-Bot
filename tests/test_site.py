@@ -86,13 +86,13 @@ def test_un_passage_depose_les_bonnes_affaires_sans_toucher_a_telegram(monter):
     fs = FauxSite([recherche()])
     m = monter(fs, [annonce(50, 40), annonce(51, 95)])
     m.site.passer()
-    (envoi,) = fs.recus
+    envoi, conclusion = fs.recus
     (offre,) = envoi["offres"]
     assert (offre["vinted_id"], offre["genre"], offre["prix"]) == ("50", "affaire", 40)
     assert offre["prix_habituel"] > 90 and offre["nb_comparables"] >= 5
     assert (offre["vendeur_avis"], round(offre["vendeur_note"], 1)) == (20, 4.9)
     assert offre["photos"] == ["https://images1.vinted.net/50.jpg"]
-    assert "_cle" not in offre and envoi["passage"] and envoi["vinted_ok"]
+    assert "_cle" not in offre and conclusion["passage"] and conclusion["vinted_ok"]
     assert m.base.annonce(50) is None and m.dits == []
 
 
@@ -104,10 +104,43 @@ def test_une_offre_n_est_renvoyee_que_si_elle_change_ou_si_l_envoi_a_echoue(mont
     fs.muet = False
     m.site.passer()
     m.site.passer()
-    assert [len(e["offres"]) for e in fs.recus] == [1, 0]
+    assert [len(e["offres"]) for e in fs.recus] == [1, 0, 0]
     m.vinted.annonces[0] = annonce(50, 35)
     m.site.passer()
-    assert [o["prix"] for o in fs.recus[-1]["offres"]] == [35]
+    assert [o["prix"] for o in fs.recus[-2]["offres"]] == [35]
+
+
+def test_les_offres_deja_recues_ne_cachent_pas_les_nouvelles(monter):
+    fs = FauxSite([recherche()])
+    m = monter(fs, [annonce(50 + i, 40) for i in range(8)])
+    m.vinted.annonces += [annonce(200 + i, 100) for i in range(20)]
+    m.site.passer()
+    m.vinted.annonces.insert(0, annonce(90, 60))  # moins bonne que les 8 premières, mais nouvelle
+    m.site.passer()
+    assert [o["vinted_id"] for o in fs.recus[-2]["offres"]] == ["90"]
+
+
+def test_une_offre_revient_si_la_recherche_qui_l_a_trouvee_est_supprimee(monter):
+    fs = FauxSite([recherche(), recherche(id="r2")])
+    m = monter(fs, [annonce(50, 40)])
+    m.site.passer()
+    assert [o["recherche_id"] for e in fs.recus for o in e["offres"]] == ["r1"]
+    fs.etat["recherches"].pop(0)
+    m.site.passer()
+    assert [o["recherche_id"] for e in fs.recus for o in e["offres"]] == ["r1", "r2"]
+
+
+def test_apres_une_coupure_la_surveillance_remonte_plus_loin(monter):
+    m = monter(FauxSite([recherche()]))
+    m.vinted.rechercher = lambda texte, nombre=48, page=1: (
+        m.vinted.lectures.append((texte, page)) or [annonce(1000 * page + i, 100) for i in range(9)])
+    m.site.passer()
+    m.site.passer()
+    pages = lambda: [p for t, p in m.vinted.lectures if t == "Barbour Beaufort"]
+    assert pages() == [1, 2, 3, 1]
+    m.site._dernier_passage -= 3600
+    m.site.passer()
+    assert pages()[4:] == [1, 2, 3]
 
 
 def test_les_choix_de_chacun_restent_a_lui(monter):
@@ -148,18 +181,42 @@ def test_anti_arnaques_actif_ou_non(monter, monkeypatch):
     assert fs.recus[0]["ecartees"][0]["raisons"] == ["vendeur très mal noté"]
     fs.etat["utilisateurs"][0]["anti_arnaques"] = False
     m.site.passer()
-    assert len(fs.recus[1]["offres"]) == 1 and fs.recus[1]["ecartees"] == []
+    assert len(fs.recus[2]["offres"]) == 1 and fs.recus[2]["ecartees"] == []
     assert m.base.ecartees() == []
 
 
 def test_nouvelle_recherche(monter):
     fs = FauxSite([recherche()], [demande("premiere")])
     monter(fs, [annonce(50, 40)]).site.repondre()
-    (envoi,) = fs.recus
+    envoi = fs.recus[-1]
     message = envoi["reponses"][0]["message"]
     assert envoi["reponses"][0]["statut"] == "faite" and "1 bonne affaire" in message
     assert "<" not in message and "Recherche n°" not in message
     assert envoi["bilans"] == [{"recherche_id": "r1", "message": message}]
+    # Une seule bonne affaire : on complète avec d'autres annonces, sans les confondre.
+    assert {o["genre"] for o in envoi["offres"]} == {"autre"}
+
+
+def test_les_resultats_arrivent_au_fur_et_a_mesure(monter):
+    fs = FauxSite([recherche()], [demande("premiere")])
+    m = monter(fs, [annonce(50 + i, 40 + i) for i in range(5)])
+    m.vinted.annonces += [annonce(200 + i, 100) for i in range(12)]
+    m.site.repondre()
+    assert [len(e["offres"]) for e in fs.recus] == [0, 0, 2, 2, 1, 0]
+    assert fs.recus[0]["bilans"][0]["message"] == "Je lis les annonces sur Vinted."
+    assert "5 bonnes affaires à vérifier" in fs.recus[1]["bilans"][0]["message"]
+    assert "dont 5 bonnes affaires vérifiées" in fs.recus[-1]["bilans"][0]["message"]
+    m.site.passer()  # la surveillance prend la suite sans rien répéter
+    assert fs.recus[-1]["offres"] == []
+
+
+def test_le_demarrage_dit_si_le_site_est_relie(monter, monkeypatch):
+    m = monter(FauxSite([]))
+    serveur.annoncer_site(None, m.site)
+    client = ClientSite("https://site", "cle")
+    monkeypatch.setattr("bot.site.requests.post", lambda *a, **k: SimpleNamespace(status_code=401))
+    serveur.annoncer_site(None, Site(m.site.veilleur, client))
+    assert m.dits[0] == "Le site Ma Veille est relié." and "refuse la clé" in m.dits[1]
 
 
 def test_autres_annonces_puis_les_suivantes(monter):

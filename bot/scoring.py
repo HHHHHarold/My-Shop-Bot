@@ -6,6 +6,7 @@ par marche.py. Les annonces vendues et la note du vendeur viendront dans une ét
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 from statistics import median
 
 from .collecte import Annonce
@@ -72,17 +73,19 @@ ORDRE_ETATS = ["Neuf avec étiquette", "Neuf sans étiquette", "Très bon état"
 LIGATURES = str.maketrans({"œ": "oe", "æ": "ae", "ø": "o", "ß": "ss", "ł": "l"})
 
 
+@lru_cache(maxsize=50_000)  # les mêmes titres reviennent sans cesse
 def normaliser(texte: str) -> str:
     texte = unicodedata.normalize("NFKD", texte.lower().translate(LIGATURES))
     texte = "".join(c for c in texte if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", " ", texte.replace("'", "")).strip()
 
 
-def _formes(mot: str) -> set[str]:
+@lru_cache(maxsize=5_000)
+def _formes(mot: str) -> frozenset[str]:
     """« work » et « works » se valent : un s final oublié ne doit pas tout bloquer."""
     if len(mot) < 4:
-        return {mot}
-    return {mot, mot + "s", mot.removesuffix("s")}
+        return frozenset({mot})
+    return frozenset({mot, mot + "s", mot.removesuffix("s")})
 
 
 def correspond(annonce: Annonce, texte: str) -> bool:

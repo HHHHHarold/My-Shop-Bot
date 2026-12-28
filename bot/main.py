@@ -18,7 +18,7 @@ from .collecte import Annonce, ClientVinted, ErreurCollecte, VintedInjoignable, 
 from .confiance import Confiance
 from .config import Recherche
 from .db import Base
-from .marche import Marche
+from .marche import BUDGET, Marche
 from .requete import comprendre
 from .montage import montage
 from .scoring import Evaluation, a_signaler, etat_suffisant, evaluer, normaliser
@@ -83,7 +83,8 @@ def envoyer_alerte(c, base: Base, client, ev: Evaluation, recherche: Recherche,
 
 
 def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bool = False,
-            pages: int = 1, alerter: bool = True) -> Bilan:
+            pages: int = 1, alerter: bool = True, nombre: int | None = None,
+            budget: int = BUDGET) -> Bilan:
     """Lance une recherche, envoie ses alertes (sauf alerter=False) et renvoie son bilan."""
     r = c.reglages
     bilan = Bilan(recherche)
@@ -94,11 +95,11 @@ def traiter(c, base: Base, client: ClientVinted, recherche: Recherche, essai: bo
     vendeurs = set(base.vendeurs_masques())
     confiance = Confiance(base, client)
     suspectes: set[int] = set()
-    marche = Marche(base, client)
+    marche = Marche(base, client, budget)
     for variante in comprendre(recherche.texte).variantes():
         log.info("Recherche « %s »", variante.texte)
         annonces, erreur = _lire_pages(client, variante.texte,
-                                       r.get("annonces_par_recherche", 48), pages)
+                                       nombre or r.get("annonces_par_recherche", 48), pages)
         bilan.erreur = erreur or bilan.erreur
         bilan.lues += len(annonces)
         confiance.observer(annonces)
